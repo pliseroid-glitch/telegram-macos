@@ -15,12 +15,16 @@ on:
         description: Also build the Debug app after the package tests
         type: boolean
         default: true
+  # A push to the ci branch itself runs the same check on loom plus this file,
+  # which also registers the workflow and warms the native and app caches.
+  push:
+    branches: [ci]
 
 permissions:
   contents: read
 
 concurrency:
-  group: fork-verify-${{ inputs.branch }}
+  group: fork-verify-${{ inputs.branch || 'ci' }}
   cancel-in-progress: true
 
 env:
@@ -43,7 +47,7 @@ jobs:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.branch }}
+          ref: ${{ inputs.branch || 'ci' }}
           fetch-depth: 1
           persist-credentials: false
       - &base
@@ -378,7 +382,7 @@ jobs:
       - &dates
         id: dates
         name: Date files by content
-        if: ${{ !cancelled() && steps.unpack.outcome == 'success' && inputs.app }}
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' && (github.event_name == 'push' || inputs.app) }}
         run: |
                     # Xcode compares dates. A checkout makes every file new, which would rebuild
                     # everything, so a file's date is its content hash: same content, same date.
@@ -409,7 +413,7 @@ jobs:
                     PY
       - &app
         name: Build the app
-        if: ${{ !cancelled() && steps.dates.outcome == 'success' && inputs.app }}
+        if: ${{ !cancelled() && steps.dates.outcome == 'success' && (github.event_name == 'push' || inputs.app) }}
         run: |
                     bash scripts/prepare-share-loom.sh
                     code=0
