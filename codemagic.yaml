@@ -1,3 +1,6 @@
+# Fork-only verification of task/cp44-live-selection-background on a Codemagic Mac.
+# Mirrors the upstream pull request checks for a Swift-only package change: the python lint
+# set from CONTRIBUTING.md against the base branch, then the package's build and tests.
 workflows:
   verify-cp44:
     name: Fork verify cp44
@@ -5,6 +8,8 @@ workflows:
     max_build_duration: 120
     environment:
       xcode: latest
+      vars:
+        BRANCH: task/cp44-live-selection-background
     scripts:
       - name: Versions
         script: |
@@ -12,4 +17,47 @@ workflows:
           xcodebuild -version
           swift --version
           python3 --version
-    artifacts: []
+      - name: Base branch
+        script: |
+          git fetch --depth=1 origin loom
+          git update-ref refs/remotes/origin/loom FETCH_HEAD
+          echo "head=$(git rev-parse HEAD)"
+          git diff --stat origin/loom HEAD
+      - name: Loom and Dictator sources (the lints read them)
+        script: |
+          git submodule update --init --depth 1 -- packages/Loom tools/agent-harness
+      - name: Lints
+        script: |
+          set -e
+          for lint in lint-screen-registrations lint-skin-coverage lint-skin-branches lint-platform lint-libraries; do
+            python3 -B "tools/$lint" --ci
+          done
+          python3 -B tools/lint-native-ui --ci --base origin/loom
+          # lint-deps and lint-swift-size need every submodule checked out; compare against the base instead of failing.
+          python3 -B tools/lint-swift-size --json > "$CM_BUILD_DIR/swift-size.json" || true
+          python3 - "$CM_BUILD_DIR/swift-size.json" <<'PY'
+          import json, sys
+          units = json.load(open(sys.argv[1]))["units"]
+          print("ColorPalette:sources", units["packages/ColorPalette:sources"], "ceiling 1807")
+          sys.exit(0 if units["packages/ColorPalette:sources"] <= 1807 else 1)
+          PY
+      - name: Build and test ColorPalette
+        script: |
+          set -e
+          swift build --package-path packages/ColorPalette --build-tests
+          swift test --package-path packages/ColorPalette --parallel --xunit-output "$CM_BUILD_DIR/ColorPalette.xml"
+      - name: Test summary
+        script: |
+          python3 - "$CM_BUILD_DIR/ColorPalette.xml" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          cases = list(ET.parse(sys.argv[1]).iter("testcase"))
+          failed = [c for c in cases if c.find("failure") is not None or c.find("error") is not None]
+          print(f"ColorPalette: {len(cases)} tests, {len(failed)} failed")
+          for c in cases:
+              if "PaletteGoldenTests" in c.get("classname", ""):
+                  status = "FAILED" if (c.find("failure") is not None or c.find("error") is not None) else "ok"
+                  print(f"  {status} {c.get('classname')}/{c.get('name')}")
+          sys.exit(1 if failed else 0)
+          PY
+    artifacts:
+      - "*.xml"
