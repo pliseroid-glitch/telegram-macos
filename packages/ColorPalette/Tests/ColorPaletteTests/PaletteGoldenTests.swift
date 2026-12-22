@@ -248,6 +248,7 @@ final class PaletteGoldenTests: XCTestCase {
         let stored = PaletteFile.builtin("system")
         for key in accented { XCTAssertEqual(Self.describe(systemPalette[keyPath: key.path]), Self.describe(stored[keyPath: key.path]), key.name) }
         XCTAssertEqual(accented.count, 15)
+        XCTAssertEqual(Self.describe(systemPalette.listSelectionBackground), Self.describe(stored.listSelectionBackground))
         XCTAssertEqual(systemPalette.bubbleBackground_outgoing, stored.bubbleBackground_outgoing)
     }
 
@@ -288,6 +289,7 @@ final class PaletteGoldenTests: XCTestCase {
         XCTAssertEqual(Self.describe(palette.elevatedBackground), Self.describe(NSColor(0x282828).blended(withFraction: 0.06, of: text)!))
         XCTAssertEqual(Self.describe(palette.listSelectionText), Self.describe(onAccent))
         XCTAssertEqual(Self.describe(palette.listSelectionGrayText), Self.describe(onAccent))
+        XCTAssertEqual(Self.describe(palette.listSelectionBackground), Self.describe(accent.darker(amount: 0.2)))
         XCTAssertTrue(Self.namedColors(palette).isEmpty, "the live palette writes no colors to theme files or settings")
         XCTAssertTrue(palette.toString.contains("bubbleBackground_outgoing = \(accent.darker(amount: 0.2).hexString.lowercased())\n"))
     }
@@ -309,6 +311,21 @@ final class PaletteGoldenTests: XCTestCase {
         let fill = NSColor(rgb: 0x223344)
         XCTAssertEqual(Self.record(live.withMediaBubbleColors(fill: fill, text: .white, accent: fill)), Self.record(snapshot.withMediaBubbleColors(fill: fill, text: .white, accent: fill)))
         XCTAssertEqual(Self.record(live.withUpdatedWallpaper(.builtin)), Self.record(snapshot.withUpdatedWallpaper(.builtin)))
+    }
+
+    func testStoredPalettesKeepTheirListSelectionBackground() {
+        for palette in [whitePalette, dayClassicPalette, nightAccentPalette, darkPalette] {
+            XCTAssertEqual(Self.describe(palette.listSelectionBackground), Self.describe(palette.accentSelect), palette.name)
+        }
+        guard #available(macOS 10.14, *) else { return }
+        let live = systemPalette
+        let snapshot = live.withUpdatedName(live.name)
+        XCTAssertEqual(Self.describe(snapshot.listSelectionBackground), Self.describe(live.listSelectionBackground))
+        XCTAssertEqual(Self.describe(snapshot.listSelectionBackground), Self.describe(snapshot.accentSelect))
+        let taken = Self.describe(snapshot.listSelectionBackground)
+        platform.accentColor = (0.9, 0.1, 0.2, 1)
+        XCTAssertEqual(Self.describe(snapshot.listSelectionBackground), taken, "a snapshot keeps the list selection background it was taken with")
+        XCTAssertEqual(Self.describe(live.listSelectionBackground), Self.describe(live.accentSelect))
     }
 }
 

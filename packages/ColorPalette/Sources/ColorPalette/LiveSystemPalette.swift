@@ -102,6 +102,8 @@ final class LiveSystemPalette: ColorPalette {
         return value
     }
 
+    override var listSelectionBackground: NSColor { accentSelect }
+
     override var namedColors: [(name: String, color: NSColor)] {
         return []
     }

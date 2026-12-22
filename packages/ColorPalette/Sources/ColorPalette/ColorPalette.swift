@@ -218,7 +218,7 @@ public class ColorPalette : ValueEquatable {
     public let parent: TelegramBuiltinTheme
     public let wallpaper: PaletteWallpaper
     public let colorSignature: UInt64
-    public let listSelectionBackground: NSColor
+    private let storedListSelectionBackground: NSColor
     public let elevatedBackground: NSColor
     @usableFromInline let colors: ContiguousArray<NSColor>
     let outgoing: [NSColor]
@@ -243,10 +243,10 @@ public class ColorPalette : ValueEquatable {
         let background = color(.background)
         self.storedUnderSelectedColor = ColorPalette.underSelectedColor(accent: color(.accent), background: background, parent: info.parent)
         if info.parent.isMonochrome {
-            self.listSelectionBackground = monochromeGray(info.isDark ? 0.38 : 0.91)
+            self.storedListSelectionBackground = monochromeGray(info.isDark ? 0.38 : 0.91)
             self.elevatedBackground = info.isDark ? monochromeGray(0.26) : background
         } else {
-            self.listSelectionBackground = color(.accentSelect)
+            self.storedListSelectionBackground = color(.accentSelect)
             self.elevatedBackground = info.isDark ? background.blended(withFraction: 0.06, of: color(.text)) ?? background : background
         }
     }
@@ -506,6 +506,8 @@ public class ColorPalette : ValueEquatable {
         return storedUnderSelectedColor
     }
 
+    public var listSelectionBackground: NSColor { storedListSelectionBackground }
+
     public var listSelectionText: NSColor {
         return parent.isMonochrome ? text : underSelectedColor
     }
@@ -572,7 +574,7 @@ public class ColorPalette : ValueEquatable {
     }
 
     public var namedColors: [(name: String, color: NSColor)] {
-        let derived = [("underSelectedColor", storedUnderSelectedColor), ("listSelectionBackground", listSelectionBackground), ("elevatedBackground", elevatedBackground)]
+        let derived = [("underSelectedColor", storedUnderSelectedColor), ("listSelectionBackground", storedListSelectionBackground), ("elevatedBackground", elevatedBackground)]
         return PaletteColor.exportOrder.map { ($0.stringValue, colors[$0.rawValue]) } + derived
     }
 
