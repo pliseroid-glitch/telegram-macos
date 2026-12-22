@@ -1,0 +1,201 @@
+# One-shot CP62 verification in the contributor fork.
+name: CP62 Debug retry on macOS 15
+run-name: CP62 Debug retry on macOS 15 (fa8bb057)
+on:
+  push:
+    branches:
+      - ci-cp62-debug-fa8bb057-macos15
+    paths:
+      - .github/workflows/cp62-debug.yml
+permissions:
+  contents: read
+concurrency:
+  group: cp62-debug-fa8bb057
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 180
+    env:
+      CM_BUILD_DIR: ${{ github.workspace }}
+      EXPECTED_SOURCE: "fa8bb05776a103f338b910a8e368f210d85d34f7"
+      LOOM_BASE: "60823e366dc56073183af4931fb4270ad3bb34b2"
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+      CARGO_PROFILE_RELEASE_STRIP: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact CP62 and toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD^)" == "$EXPECTED_SOURCE" ]]
+          [[ "$(git diff --name-only HEAD^ HEAD)" == .github/workflows/cp62-debug.yml ]]
+          git fetch --no-tags --depth=1 origin "$LOOM_BASE"
+          git update-ref refs/remotes/origin/loom FETCH_HEAD
+          [[ "$(git rev-parse origin/loom)" == "$LOOM_BASE" ]]
+          printf 'Source commit: %s\nLoom base: %s\n' "$EXPECTED_SOURCE" "$LOOM_BASE"
+          if ! xcodebuild -version | grep -q '^Xcode 26\.'; then
+            test -d /Applications/Xcode_26.3.app/Contents/Developer
+            sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          fi
+          xcodebuild -version | tee "$CM_BUILD_DIR/xcode-version.txt"
+          grep -q '^Xcode 26\.' "$CM_BUILD_DIR/xcode-version.txt"
+          sw_vers
+          git diff --stat origin/loom HEAD
+      - name: Prepare sources and tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          for tool in cmake ninja meson nasm yasm openssl@3 zlib autoconf libtool automake pkg-config; do
+            brew list --versions "$tool" >/dev/null 2>&1 || brew install "$tool"
+          done
+          export PATH="$HOME/.cargo/bin:$PATH"
+          command -v cargo
+          printf '%s\n' "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          git submodule sync --recursive
+          for attempt in 1 2 3; do
+            if git submodule update --init --recursive --depth 1 --jobs 6; then break; fi
+            [[ "$attempt" != 3 ]] || exit 1
+            sleep "$((attempt * 10))"
+          done
+      - name: Verify lint baselines
+        shell: bash
+        run: |
+          python3 -I - <<'PY'
+          import re, subprocess, sys
+          names = ["lint-swift-size", "lint-deps", "lint-libraries", "lint-platform", "lint-skin-coverage", "lint-skin-branches", "lint-native-ui", "lint-screen-registrations"]
+          GREW = re.compile(r"^(.*?) (?:grew from \d+ to|is new \()\s*(\d+) lines")
+          def start(folder, name):
+              extra = ["--base", "origin/loom"] if name == "lint-native-ui" else []
+              return subprocess.Popen(["python3", "-B", "tools/" + name, "--ci", *extra], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+          def finish(jobs):
+              return {name: (job.communicate()[0], job.returncode) for name, job in jobs.items()}
+          def problems(text):
+              sizes, lines = {}, set()
+              for line in text.splitlines():
+                  match = GREW.match(line)
+                  if match:
+                      sizes[match[1]] = int(match[2])
+                  elif not re.match(r"Swift lines:|lint-deps: \d", line):  # totals, not problems
+                      line = re.sub(r"\bin \d+(?:\.\d+)? s\b", "", line)  # run time
+                      lines.add(re.sub(r":\d+(?::\d+)?:", ":", line))
+              return sizes, lines
+          results = finish({n: start(".", n) for n in names})
+          failed = [n for n in names if results[n][1]]
+          # A problem that loom already has is not this pull request's.
+          # Swift growth is reported but never fails (owner, 2026-12-21).
+          if failed:
+              base = "../loom-base"
+              subprocess.run(["git", "worktree", "add", "-q", "--detach", base, "origin/loom"], check=True)
+              for path in ("packages/Loom", "tools/agent-harness"):
+                  subprocess.run(["rm", "-rf", f"{base}/{path}"], check=True)
+                  subprocess.run(["cp", "-R", path, f"{base}/{path}"], check=True)
+              before = finish({n: start(base, n) for n in failed})
+          bad = False
+          for name in names:
+              text, code = results[name]
+              if not code:
+                  print("ok", name)
+                  continue
+              fresh = [text[-6000:]]
+              if before[name][1]:
+                  (sizes, lines), (old_sizes, old_lines) = problems(text), problems(before[name][0])
+                  fresh = [f"{unit}: {size} lines, {old_sizes.get(unit, 'within its limit')} on loom" for unit, size in sizes.items() if size > old_sizes.get(unit, 0)]
+                  fresh += sorted(lines - old_lines)
+              if name == "lint-swift-size" and code == 1 and problems(text)[0] and "Traceback" not in text:
+                  print("ok", name, "(growth is accepted)", *(f"{unit}: {size} lines" for unit, size in problems(text)[0].items()), sep="\n  ")
+                  continue
+              if fresh:
+                  bad = True
+                  print(f"FAILED {name}", *fresh, sep="\n  ")
+              else:
+                  print("ok", name, "(loom has open problems here, none added)")
+          sys.exit(bad)
+          PY
+      - name: Verify localization
+        shell: bash
+        run: |
+          python3 -I - <<'PY'
+          import os, subprocess, sys
+          base = "../loom-base"
+          def stale(folder):
+              subprocess.run(["python3", "-B", "tools/l10n", "gen"], cwd=folder, check=True)
+              text = subprocess.run(["git", "diff", "-U0", "--no-ext-diff", "--ignore-submodules=all"], cwd=folder, check=True, capture_output=True, text=True).stdout
+              files, path = {}, None
+              for line in text.splitlines():
+                  if line.startswith("diff --git "):
+                      path = line.split(" b/", 1)[1]
+                      files[path] = set()
+                  elif line[:1] in "+-" and not line.startswith(("+++ ", "--- ")):
+                      files[path].add(line)
+              return files
+          found = stale(".")
+          if found and not os.path.isdir(base):
+              subprocess.run(["git", "worktree", "add", "-q", "--detach", base, "origin/loom"], check=True)
+              subprocess.run(["rm", "-rf", base + "/packages/Loom"], check=True)
+              subprocess.run(["cp", "-R", "packages/Loom", base + "/packages/Loom"], check=True)
+          known = stale(base) if found else {}
+          fresh = {path: lines - known.get(path, set()) for path, lines in found.items()}
+          fresh = {path: lines for path, lines in fresh.items() if lines or path not in known}
+          for path, lines in fresh.items():
+              print("FAILED: run tools/l10n gen and commit", path, *sorted(lines)[:20], sep="\n  ")
+          if found and not fresh:
+              print("ok (loom has stale files here, none added)")
+          sys.exit(bool(fresh))
+          PY
+      - name: Build native libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEVELOPER_DIR="$(xcode-select -p)"
+          export BUILD_TIMING_LOG="$CM_BUILD_DIR/native-timing.tsv"
+          bash scripts/configure_frameworks.sh 2>&1 | tee "$CM_BUILD_DIR/native.log"
+          # SwiftPM's nested package expects the same RingBuffer source as the workspace.
+          ring=submodules/telegram-ios/submodules/RingBuffer
+          if [[ -d "$ring" && ! -L "$ring" ]]; then mv "$ring" "$CM_BUILD_DIR/.ringbuffer-original"; fi
+          [[ -e "$ring" || -L "$ring" ]] || ln -s ../../../packages/RingBuffer "$ring"
+      - name: Check changed Loom sources and run package and bundled tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import os, pathlib, subprocess as sp, xml.etree.ElementTree as ET
+          root = pathlib.Path(os.environ["CM_BUILD_DIR"])
+          changed = [p for p in sp.check_output(["git","diff","--name-only","--diff-filter=d","-z","origin/loom","HEAD"]).decode().split("\0") if p]
+          loom = [p for p in changed if p.endswith(".loom")]
+          assert any(p.endswith("/sidebar.folders.loom") for p in loom), loom
+          def run(args):
+              print("+", *args, flush=True)
+              sp.run(args, check=True)
+          for path in loom:
+              # Companion test outlines run inside BundledScreensTests, not as UI documents.
+              if not path.endswith(".test.loom"):
+                  run(["tools/loom/loom","check",path])
+          libs = ["speech-native/build","libvpx/build/libvpx/lib","ffmpeg/build/ffmpeg/lib","libopus/build/libopus/lib","libwebp/build/libwebp/lib","Mozjpeg/build","openssl/build/openssl/lib","webrtc/build/webrtc","OpenH264/build/output/lib","dav1d/build/dav1d/lib","tde2e/build/tde2e/lib"]
+          link = [arg for d in libs for lib in sorted((root / "core-xprojects" / d).glob("*.a")) for arg in ("-Xlinker",str(lib))]
+          link += ["-Xlinker","-lbz2","-Xlinker","-liconv"]
+          for package, label, filter_ in [("FeatureScreensUI","FeatureScreensUI",[]),("LoomTelegram","BundledScreensTests",["--filter","BundledScreensTests"])]:
+              path = "packages/" + package
+              scratch = str(root / ".build" / ("spm-" + package))
+              report = root / (label + ".xml")
+              run(["swift","build","--package-path",path,"--scratch-path",scratch,"--build-tests",*link])
+              run(["swift","test","--package-path",path,"--scratch-path",scratch,"--skip-build","--parallel","--xunit-output",str(report),*filter_,*link])
+              cases = list(ET.parse(report).iter("testcase"))
+              assert cases, f"No tests ran: {label}"
+              for case in cases:
+                  assert all(case.find(k) is None for k in ("failure","error")), case.attrib
+                  print(label, case.get("classname"), case.get("name"))
+              print(f"{label}: {len(cases)} tests passed")
+          PY
+      - name: Build unsigned Telegram Debug and typecheck
+        shell: bash
+        run: |
+          set -euo pipefail
+          DD="$CM_BUILD_DIR/.build/Debug"
+          bash scripts/prepare-share-loom.sh
+          bash scripts/xcodebuild-debug.sh -destination 'platform=macOS,arch=arm64' -derivedDataPath "$DD" -skipMacroValidation CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build 2>&1 | tee "$CM_BUILD_DIR/debug.log"
+          tools/tgcheck --changed --base "$LOOM_BASE" --dd "$DD/Build" 2>&1 | tee "$CM_BUILD_DIR/tgcheck.log"
