@@ -1,4 +1,5 @@
 name: Fork verify
+run-name: Fork verify ${{ inputs.branch || 'ci' }}
 
 # Contributor-fork check for one task branch, modelled on loom-pr.yml. Started by
 # hand with the branch name, so task branches carry no workflow file of their own.
