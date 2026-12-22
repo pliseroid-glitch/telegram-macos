@@ -166,6 +166,15 @@ jobs:
       key: ${{ steps.key.outputs.key }}
     steps:
       - *checkout
+      - &xcode
+        name: Select Xcode
+        run: |
+          # macos-15 keeps Xcode 16 as the default and ships Xcode 26 side by side; the team builds with Xcode 26.
+          if [ -d /Applications/Xcode_26.3.app ] && ! xcodebuild -version | grep -q '^Xcode 2[67]'; then
+            sudo xcode-select -s /Applications/Xcode_26.3.app
+          fi
+          xcodebuild -version
+          sw_vers -productVersion
       - &key
         id: key
         name: Fingerprint native inputs
@@ -186,7 +195,7 @@ jobs:
                       sleep $((try * 10))
                     done
                     brew install --quiet meson nasm yasm autoconf automake libtool pkg-config
-                    bash scripts/xcode27.sh apply
+                    if xcodebuild -version | grep -q '^Xcode 27'; then bash scripts/xcode27.sh apply; fi
                     export BUILD_TIMING_LOG="$RUNNER_TEMP/timing.tsv"
                     bash scripts/configure_frameworks.sh > "$RUNNER_TEMP/native.log" 2>&1 || { tail -150 "$RUNNER_TEMP/native.log"; exit 1; }
                     cat "$BUILD_TIMING_LOG"
@@ -224,6 +233,7 @@ jobs:
     steps:
       - *checkout
       - *base
+      - *xcode
       - &sources
         name: All sources
         run: |
