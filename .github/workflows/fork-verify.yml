@@ -376,6 +376,22 @@ jobs:
                         record.write_text(json.dumps(results, indent=1))
                     elif bad:
                         sys.exit(1)
+                    # A changed Loom document or fixture also runs every bundled screen fixture,
+                    # as tools/tgcheck --changed selects BundledScreensTests for a package's Loom/ folder.
+                    if any(p.startswith("packages/") and p.endswith(".loom") for p in changed):
+                        code, text = run("LoomTelegram", "build", "--build-tests")
+                        if code:
+                            bad = True
+                            print(f"FAILED build LoomTelegram tests\n{errors(text)}", flush=True)
+                        else:
+                            failed, total, text = tests("LoomTelegram", "--filter", "BundledScreensTests")
+                            known = (baseline or {}).get("LoomTelegram", {})
+                            fresh = failed - set(known.get("failed", []))
+                            if fresh:
+                                bad = True
+                                print("FAILED tests LoomTelegram (BundledScreensTests): " + ", ".join(sorted(fresh)) + "\n" + errors(text))
+                            results["LoomTelegram"] = {"build": code == 0, "failed": sorted(failed)}
+                            print(f"LoomTelegram bundled screen fixtures: {total} tests, {len(failed)} failed", flush=True)
                     if not push and not chosen:
                         print("no package changed")
                     PY
