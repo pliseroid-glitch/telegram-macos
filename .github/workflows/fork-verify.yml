@@ -218,7 +218,7 @@ jobs:
   # Debug app build, as in the pull request job of loom-pr.yml.
   checks:
     needs: [lint, native]
-    if: ${{ !cancelled() && needs.lint.result == 'success' && (needs.native.result == 'success' || needs.native.result == 'skipped') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !cancelled() && needs.lint.result == 'success' && (needs.native.result == 'success' || needs.native.result == 'skipped') }}
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 300
     steps:
@@ -232,7 +232,8 @@ jobs:
                       [ $try = 4 ] && exit 1
                       sleep $((try * 10))
                     done
-                    bash scripts/xcode27.sh apply
+                    # The project targets macOS 10.13; Xcode 27 needs the local adjustments from XCODE27.md.
+                    if xcodebuild -version | grep -q '^Xcode 27'; then bash scripts/xcode27.sh apply; fi
                     # Xcode resolves RingBuffer to packages/RingBuffer. SwiftPM needs to be told.
                     rm -rf submodules/telegram-ios/submodules/RingBuffer
                     ln -s ../../../packages/RingBuffer submodules/telegram-ios/submodules/RingBuffer
