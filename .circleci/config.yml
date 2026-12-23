@@ -1,0 +1,43 @@
+version: 2.1
+jobs:
+  verify-twidget:
+    macos:
+      xcode: '27.1'
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: Parse the exact revision and prepare the isolated adapter tests
+          command: |
+            set -euo pipefail
+            git merge-base --is-ancestor 864ad05b31a4b98a95a34e60a8cefcb5206bdb70 HEAD
+            git diff --name-only 864ad05b31a4b98a95a34e60a8cefcb5206bdb70 HEAD | tee /tmp/ci-diff
+            test "$(wc -l < /tmp/ci-diff | tr -d ' ')" = 3
+            test "$(grep -c '^.circleci/' /tmp/ci-diff)" = 3
+            git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom
+            xcodebuild -version
+            git diff --name-only 0b4dac5e23d1425373239a6ca89243a12303706f 864ad05b31a4b98a95a34e60a8cefcb5206bdb70 -- '*.swift' | while IFS= read -r file; do
+              swiftc -frontend -parse "$file"
+            done
+            python3 -c 'from pathlib import Path; p=Path("packages/LoomTelegram/Package.swift"); s=p.read_text(); a=s.index("        .testTarget(\n            name: \"LoomTelegramUITests\","); b=s.index("\n    ]\n)",a); p.write_text(s[:a]+s[b:])'
+            testdir=packages/LoomTelegram/Tests/LoomTelegramTests
+            sed -E '/^import (TelegramTheme|InputDataUI|WidgetRenderXPC|WidgetSandbox)$/d' packages/HTMLBubbles/Sources/HTMLBubbles/TwidgetRendererAdapter.swift > "$testdir/IsolatedTwidgetAdapter.swift"
+            cp .circleci/twidget-probe-stubs.swift "$testdir/IsolatedTwidgetStubs.swift"
+            cp .circleci/twidget-probe-tests.swift "$testdir/IsolatedTwidgetTests.swift"
+            sed -n '/^public extension PlatformColor {$/,/^}$/p' packages/PlatformMac/Sources/PlatformMac/MacColor.swift >> "$testdir/IsolatedTwidgetStubs.swift"
+      - run:
+          name: Build and verify the adapter against Loom on macOS
+          command: |
+            set -euo pipefail
+            mkdir -p .build/twidget-probe
+            swift test -j 6 --package-path packages/LoomTelegram --filter IsolatedTwidgetTests 2>&1 | tee .build/twidget-probe/result.log
+            grep -q 'Executed 4 tests, with 0 failures' .build/twidget-probe/result.log
+      - store_artifacts:
+          path: .build/twidget-probe
+workflows:
+  twidget-adapter-tests:
+    jobs:
+      - verify-twidget:
+          filters:
+            branches:
+              only: ci-1542-twidget-864ad05
