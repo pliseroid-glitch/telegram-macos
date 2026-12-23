@@ -1,0 +1,92 @@
+version: 2.1
+executors:
+  swift-mac:
+    macos:
+      xcode: '27.1'
+    resource_class: m4pro.medium
+commands:
+  verify-source:
+    steps:
+      - checkout
+      - run:
+          name: Verify the exact candidate and Swift syntax
+          command: |
+            set -euo pipefail
+            test "$(git rev-parse HEAD^)" = 911145bd19024d633bc7c68cd96375b5268c8873
+            test "$(git diff --name-only HEAD^ HEAD)" = .circleci/config.yml
+            git diff --check 4f7e3b8b8ed3ae6c5ff482235b4e5a6ce883a237 911145bd19024d633bc7c68cd96375b5268c8873
+            xcodebuild -version
+            git diff --name-only 4f7e3b8b8ed3ae6c5ff482235b4e5a6ce883a237 911145bd19024d633bc7c68cd96375b5268c8873 -- '*.swift' | while IFS= read -r file; do
+              swiftc -frontend -parse "$file"
+            done
+jobs:
+  model-preview:
+    executor: swift-mac
+    steps:
+      - verify-source
+      - run:
+          name: Run real ModelPreview bytes and payload XCTest
+          command: |
+            set -euo pipefail
+            git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom
+            python3 - <<'PY'
+            from pathlib import Path
+            p = Path("packages/ModelPreviewUI/Package.swift")
+            s = p.read_text()
+            s = s.replace('["ModelPreviewUI", "ModelPreviewCore"]', '["ModelPreviewCore"]')
+            s = s.replace('        .package(name: "LoomTelegram", path: "../LoomTelegram"), .package(name: "LoomAppKit", path: "../LoomAppKit"),\n', '')
+            s = s.replace('] + deps.map { .package(name: $0.0, path: $0.1) },', '],')
+            start = s.index('        .target(\n            name: "ModelPreviewUI",')
+            end = s.index('        .testTarget(\n            name: "ModelPreviewCoreTests",', start)
+            p.write_text(s[:start] + s[end:])
+            PY
+            mkdir -p .build/portable-1542
+            swift test --package-path packages/ModelPreviewUI --jobs 6 --filter 'ModelPreviewBytesTests|ModelPreviewPayloadTests' | tee .build/portable-1542/model.log
+            grep -q 'testMirroredNodeKeepsFrontFaces.*passed' .build/portable-1542/model.log
+            grep -Eq 'Executed [1-9][0-9]* tests?, with 0 failures' .build/portable-1542/model.log
+      - store_artifacts:
+          path: .build/portable-1542
+  widget-surface:
+    executor: swift-mac
+    steps:
+      - verify-source
+      - run:
+          name: Run real surface admission and independent FourCC XCTest
+          command: |
+            set -euo pipefail
+            git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --recursive --depth 1 -- packages/Loom third-party/widget-sandbox third-party/twidget
+            mkdir -p .build/portable-1542
+            swift test --package-path packages/WidgetRenderXPC --jobs 6 --filter 'SurfaceAdmissionTests|WidgetFrameGeometryTests' | tee .build/portable-1542/widget.log
+            grep -q 'testNormalAlignedSurfaceIsAccepted.*passed' .build/portable-1542/widget.log
+            grep -q 'testBGRAPixelFormatMatchesFourCC.*passed' .build/portable-1542/widget.log
+      - store_artifacts:
+          path: .build/portable-1542
+  lints:
+    docker:
+      - image: cimg/python:3.13
+    steps:
+      - checkout
+      - run:
+          name: Run portability and size lints
+          command: |
+            set -euo pipefail
+            test "$(git rev-parse HEAD^)" = 911145bd19024d633bc7c68cd96375b5268c8873
+            git diff --check 4f7e3b8b8ed3ae6c5ff482235b4e5a6ce883a237 911145bd19024d633bc7c68cd96375b5268c8873
+            python3 -B tools/lint-portable --ci
+            python3 -B tools/lint-platform --ci
+            python3 -B tools/lint-swift-size --ci
+workflows:
+  verify-portable-test-imports:
+    jobs:
+      - model-preview:
+          filters:
+            branches:
+              only: ci-1542-portable-tests-911145b
+      - widget-surface:
+          filters:
+            branches:
+              only: ci-1542-portable-tests-911145b
+      - lints:
+          filters:
+            branches:
+              only: ci-1542-portable-tests-911145b
