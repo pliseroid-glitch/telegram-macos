@@ -6,7 +6,7 @@ import XCTest
 
 final class AIAssistantActivityLayerTests: XCTestCase {
     private func image() throws -> LoomPixelImage {
-        let pixels = Array(repeating: [UInt8(0), 0, 255, 255], count: 64).flatMap { $0 }
+        let pixels = Array(repeating: [0, 0, 255, 255] as [UInt8], count: 64).flatMap { $0 }
         return try XCTUnwrap(LoomBitmap.image(pixels, width: 8, height: 8, bytesPerRow: 32, space: LoomRasterSpace.sRGB))
     }
 
