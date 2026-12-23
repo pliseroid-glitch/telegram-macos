@@ -1,7 +1,7 @@
 import ChatModeTypes
 import InputDataUI
 import LoomCore
-import LoomUI
+import LoomUI; import PlatformMac
 import Postbox
 import SwiftSignalKit
 import TelegramContext
