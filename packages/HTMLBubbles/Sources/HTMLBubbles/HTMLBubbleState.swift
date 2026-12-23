@@ -214,7 +214,7 @@ public final class HTMLBubbleState {
                 self?.twidgetSelectionChanged?(selected)
             }
             if let color = self.twidgetSelectionColor {
-                renderer.textSelectionColor = color.nsColor
+                renderer.setSelectionColor(color)
             }
         }
         if Thread.isMainThread {

@@ -1,9 +1,9 @@
-import Cocoa
+import Foundation
 import TelegramTheme
 import InputDataUI
 import WidgetRenderXPC
 import WidgetSandbox
-import LoomCore
+import LoomCore; import LoomUI; import PlatformServices
 
 enum TwidgetRemoteRendering {
     #if DEBUG
@@ -30,12 +30,12 @@ enum TwidgetRemoteRendering {
     static let serviceBackoffStart: TimeInterval = 10
     static let serviceBackoffLimit: TimeInterval = 300
     static let serviceQuietReset: TimeInterval = 600
-    private(set) static var serviceBackoffUntil: CFTimeInterval = 0
+    private(set) static var serviceBackoffUntil: TimeInterval = 0
     private(set) static var serviceBackoff: TimeInterval = 0
-    private static var lastServiceTrip: CFTimeInterval = -.infinity
+    private static var lastServiceTrip: TimeInterval = -.infinity
 
     static var inServiceBackoff: Bool {
-        return CACurrentMediaTime() < serviceBackoffUntil
+        return ProcessInfo.processInfo.systemUptime < serviceBackoffUntil
     }
 
     static let breakerInstalled: Void = {
@@ -52,7 +52,7 @@ enum TwidgetRemoteRendering {
     }
     #endif
 
-    static func serviceTripped(now: CFTimeInterval = CACurrentMediaTime()) {
+    static func serviceTripped(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         assert(Thread.isMainThread)
         if now - lastServiceTrip > serviceQuietReset {
             serviceBackoff = 0
@@ -83,7 +83,6 @@ enum TwidgetRemoteRendering {
     }
 
     static let retryDelay: TimeInterval = 2
-
     static var iconResolver: WidgetAssetResolver = { _ in nil }
 }
 
@@ -99,18 +98,19 @@ final class TwidgetUnavailableRenderer: NSObject, Renderer, ParsedMessageRendere
     var resizeAnchor: WidgetResizeAnchor?
     var selectedText: String? { return nil }
     var onTextSelectionChange: ((Bool) -> Void)?
-    var textSelectionColor: NSColor = .clear
+    func setSelectionColor(_ color: PlatformColor) {}
     var stats: (frames: Int, update: Double, draw: Double, composited: Int) { return (0, 0, 0, 0) }
-
     private let screen: LoomEmbeddedScreen?
-    let view: NSView
+    let view: WidgetSandbox.PlatformView
     private var destroyed = false
 
     init(width: CGFloat) {
-        let frame = NSRect(x: 0, y: 0, width: max(width, 1), height: Self.height)
+        let frame = CGRect(x: 0, y: 0, width: max(width, 1), height: Self.height)
         let screen = HTMLBubbleView.makeScreen(frame: frame, placeholder: true)
         self.screen = screen
-        self.view = screen?.view ?? NSView(frame: frame)
+        let view = screen?.view ?? LoomView(document: Document(nodes: [Node(kind: .spacer)]), frame: frame, startsSources: false, rendersInitially: false)
+        if screen == nil { view.backgroundToken = "clear" }
+        self.view = view
         super.init()
     }
 
@@ -165,13 +165,12 @@ final class TwidgetUnavailableRenderer: NSObject, Renderer, ParsedMessageRendere
 }
 
 protocol TwidgetRendering: AnyObject {
-    var view: NSView { get }
     var preparesOffscreen: Bool { get set }
     var keepsTilesWhileHidden: Bool { get set }
     var resizeAnchor: WidgetResizeAnchor? { get set }
     var selectedText: String? { get }
     var onTextSelectionChange: ((Bool) -> Void)? { get set }
-    var textSelectionColor: NSColor { get set }
+    func setSelectionColor(_ color: PlatformColor)
     var colorMatrix: [Double]? { get set }
     var stats: (frames: Int, update: Double, draw: Double, composited: Int) { get }
     func setVisible(_ visible: Bool)
@@ -181,6 +180,7 @@ protocol TwidgetRendering: AnyObject {
 }
 
 extension RemoteWidgetRenderer: TwidgetRendering {
+    func setSelectionColor(_ color: PlatformColor) { textSelectionColor = color.nsColor }
     var stats: (frames: Int, update: Double, draw: Double, composited: Int) {
         return (framesShown, 0, 0, 0)
     }

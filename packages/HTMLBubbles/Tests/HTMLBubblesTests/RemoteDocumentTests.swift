@@ -116,7 +116,7 @@ final class RemoteDocumentTests: NovaTestCase {
     }
 
     func testTheServiceBreakerBacksOffAndDoubles() {
-        let now = CACurrentMediaTime()
+        let now = ProcessInfo.processInfo.systemUptime
         TwidgetRemoteRendering.resetServiceBackoffForTests()
         TwidgetRemoteRendering.serviceTripped(now: now - 5)
         let first = TwidgetRemoteRendering.serviceBackoff

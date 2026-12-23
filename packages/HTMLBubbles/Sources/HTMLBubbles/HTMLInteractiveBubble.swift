@@ -312,7 +312,7 @@ public final class HTMLInteractiveBubble: HTMLBubbleVisibility, HTMLBubbleRender
     }
 
     private func containsHorizontalScrollRegion(at windowPoint: NSPoint) -> Bool {
-        guard state?.engine == .twidget, let renderer = state?.twidgetHost?.rendererObject as? TwidgetRendering else { return false }
+        guard state?.engine == .twidget, let renderer = state?.twidgetHost?.rendererObject as? (Renderer & TwidgetRendering) else { return false }
         return renderer.containsHorizontalScrollRegion(at: renderer.view.convert(windowPoint, from: nil))
     }
 
