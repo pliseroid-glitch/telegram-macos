@@ -1,0 +1,51 @@
+version: 2.1
+jobs:
+  verify-cp62:
+    macos:
+      xcode: '27.1'
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: Verify the exact candidate and initialize only Loom
+          command: |
+            set -euo pipefail
+            test "$(git rev-parse HEAD^)" = '77d4b8c21b54bb8325be27557b3cb36fb626317d'
+            test "$(git diff --name-only HEAD^ HEAD)" = .circleci/config.yml
+            git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom
+            test "$(git -C packages/Loom rev-parse HEAD)" = "$(git ls-tree HEAD packages/Loom | awk '{print $3}')"
+            sw_vers
+            xcodebuild -version
+      - run:
+          name: Compile the bundled sidebar and run LoomTelegram fixtures
+          no_output_timeout: 15m
+          command: |
+            set -euo pipefail
+            swift build -j 6 --package-path packages/LoomTelegram --build-tests
+            mkdir -p .build/cp62-results
+            swift test --package-path packages/LoomTelegram --skip-build --filter BundledScreensTests --parallel --xunit-output "$PWD/.build/cp62-results/bundled.xml"
+            python3 -c 'import xml.etree.ElementTree as E; cases=list(E.parse(".build/cp62-results/bundled.xml").iter("testcase")); names={c.get("name") for c in cases}; assert {"testBundledScreenFixtures","testTheBuildToolCompilesEveryBundledScreenLikeTheCompiler"} <= names, names; assert not any(c.find("failure") is not None or c.find("error") is not None for c in cases); print(f"BundledScreensTests: {len(cases)} passed; compiler and fixture suites both ran")'
+      - run:
+          name: Verify old sidebar source fails the new drop fixtures
+          no_output_timeout: 8m
+          command: |
+            set -euo pipefail
+            file=packages/FeatureScreensUI/Sources/FeatureScreensUI/Loom/sidebar.folders.loom
+            trap 'git restore -- "$file"' EXIT
+            git show HEAD^^:"$file" > "$file"
+            rc=0
+            swift test --package-path packages/LoomTelegram --skip-build --filter BundledScreensTests/testBundledScreenFixtures > .build/cp62-red.log 2>&1 || rc=$?
+            test "$rc" -ne 0
+            grep -F 'the drop ghost belongs to the folder the shared selected id picks' .build/cp62-red.log
+            grep -F 'reordering a selected folder keeps the drop ghost on the moved row' .build/cp62-red.log
+            grep -F 'a selected shared folder gets the drop ghost' .build/cp62-red.log
+            echo "Three new fixtures fail without the change; the fixture suite passed with it."
+      - store_test_results:
+          path: .build/cp62-results
+workflows:
+  cp62-targeted-tests:
+    jobs:
+      - verify-cp62:
+          filters:
+            branches:
+              only: ci-cp62-loom-tests-77d4b8c
