@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
-import ImageIO
 import LocalAgent
+import LoomAppKit
 import LoomCore
 import LoomUI
 import XCTest
@@ -24,11 +24,8 @@ final class AIAssistantArtworkTests: XCTestCase {
 
     private func export(_ kind: String, _ image: CGImage?) {
         guard let folder = ProcessInfo.processInfo.environment["AI_ARTWORK_DIR"], let image,
-              let destination = CGImageDestinationCreateWithURL(URL(fileURLWithPath: folder).appendingPathComponent(kind + ".png") as CFURL, "public.png" as CFString, 1, nil) else {
-            return
-        }
-        CGImageDestinationAddImage(destination, image, nil)
-        _ = CGImageDestinationFinalize(destination)
+              let png = Platform.current.pngData(image) else { return }
+        try? png.write(to: URL(fileURLWithPath: folder).appendingPathComponent(kind + ".png"))
     }
 
     func testEveryShapeAndGlyphAtOneAndTwoTimes() throws {
@@ -57,8 +54,8 @@ final class AIAssistantArtworkTests: XCTestCase {
             XCTAssertEqual(try loaded("agentAvatar:🦊:5:3:0", side: 96, scale: scale), try avatar("🦊", palette: 5, shape: 3, size: 96 * scale, drawsEmoji: false))
         }
         let png = try XCTUnwrap(AIAgentPeers.png(LocalAgentAvatar(emoji: "🦊", palette: 5, shape: 3)))
-        let source = try XCTUnwrap(CGImageSourceCreateWithData(png as CFData, nil))
-        let exported = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        XCTAssertTrue(png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]))
+        let exported = try XCTUnwrap(LoomImage(data: png)?.cgImage)
         XCTAssertEqual(exported.width, Int(AIAgentPeers.avatarSize))
     }
 
