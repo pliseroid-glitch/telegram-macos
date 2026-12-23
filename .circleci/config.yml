@@ -18,8 +18,8 @@ jobs:
             export CM_BUILD_DIR="$PWD"
             export PATH="$HOME/.cargo/bin:$PATH"
             set -euo pipefail
-            [[ "$(git rev-parse HEAD^)" == "$EXPECTED_SOURCE" ]]
-            [[ "$(git diff --name-only HEAD^ HEAD)" == .circleci/config.yml ]]
+            git merge-base --is-ancestor "$EXPECTED_SOURCE" HEAD
+            [[ "$(git diff --name-only "$EXPECTED_SOURCE" HEAD)" == .circleci/config.yml ]]
             git fetch --no-tags --depth=1 origin "$LOOM_BASE"
             git update-ref refs/remotes/origin/loom FETCH_HEAD
             [[ "$(git rev-parse origin/loom)" == "$LOOM_BASE" ]]
@@ -56,8 +56,7 @@ jobs:
           command: |
             export CM_BUILD_DIR="$PWD"
             export PATH="$HOME/.cargo/bin:$PATH"
-            python3 -I - <<'PY'
-            import re, subprocess, sys
+            python3 -I -c 'import re, subprocess, sys
             names = ["lint-swift-size", "lint-deps", "lint-libraries", "lint-platform", "lint-skin-coverage", "lint-skin-branches", "lint-native-ui", "lint-screen-registrations"]
             GREW = re.compile(r"^(.*?) (?:grew from \d+ to|is new \()\s*(\d+) lines")
             def start(folder, name):
@@ -77,7 +76,7 @@ jobs:
                 return sizes, lines
             results = finish({n: start(".", n) for n in names})
             failed = [n for n in names if results[n][1]]
-            # A problem that loom already has is not this pull request's.
+            # A problem that loom already has is not this pull request'\''s.
             # Swift growth is reported but never fails (owner, 2026-12-21).
             if failed:
                 base = "../loom-base"
@@ -95,7 +94,7 @@ jobs:
                 fresh = [text[-6000:]]
                 if before[name][1]:
                     (sizes, lines), (old_sizes, old_lines) = problems(text), problems(before[name][0])
-                    fresh = [f"{unit}: {size} lines, {old_sizes.get(unit, 'within its limit')} on loom" for unit, size in sizes.items() if size > old_sizes.get(unit, 0)]
+                    fresh = [f"{unit}: {size} lines, {old_sizes.get(unit, '\''within its limit'\'')} on loom" for unit, size in sizes.items() if size > old_sizes.get(unit, 0)]
                     fresh += sorted(lines - old_lines)
                 if name == "lint-swift-size" and code == 1 and problems(text)[0] and "Traceback" not in text:
                     print("ok", name, "(growth is accepted)", *(f"{unit}: {size} lines" for unit, size in problems(text)[0].items()), sep="\n  ")
@@ -105,16 +104,14 @@ jobs:
                     print(f"FAILED {name}", *fresh, sep="\n  ")
                 else:
                     print("ok", name, "(loom has open problems here, none added)")
-            sys.exit(bad)
-            PY
+            sys.exit(bad)'
       - run:
           name: "Verify localization"
           no_output_timeout: 20m
           command: |
             export CM_BUILD_DIR="$PWD"
             export PATH="$HOME/.cargo/bin:$PATH"
-            python3 -I - <<'PY'
-            import os, subprocess, sys
+            python3 -I -c 'import os, subprocess, sys
             base = "../loom-base"
             def stale(folder):
                 subprocess.run(["python3", "-B", "tools/l10n", "gen"], cwd=folder, check=True)
@@ -139,8 +136,7 @@ jobs:
                 print("FAILED: run tools/l10n gen and commit", path, *sorted(lines)[:20], sep="\n  ")
             if found and not fresh:
                 print("ok (loom has stale files here, none added)")
-            sys.exit(bool(fresh))
-            PY
+            sys.exit(bool(fresh))'
       - run:
           name: "Build and test ColorPalette"
           no_output_timeout: 20m
@@ -150,15 +146,13 @@ jobs:
             set -euo pipefail
             swift build --package-path packages/ColorPalette --build-tests
             swift test --package-path packages/ColorPalette --skip-build --parallel --xunit-output "$CM_BUILD_DIR/ColorPalette.xml"
-            python3 -I - <<'PY'
-            import os, pathlib, xml.etree.ElementTree as ET
+            python3 -I -c 'import os, pathlib, xml.etree.ElementTree as ET
             cases = list(ET.parse(pathlib.Path(os.environ["CM_BUILD_DIR"], "ColorPalette.xml")).iter("testcase"))
             assert cases, "No ColorPalette tests ran"
             new = [c for c in cases if "testStoredPalettesKeepTheirListSelectionBackground" in c.get("name", "")]
             assert new, "New list selection background regression test not in xUnit"
             assert not any(c.find("failure") is not None or c.find("error") is not None for c in cases)
-            print(f"ColorPalette: {len(cases)} tests passed; covered {new[0].get('name')}")
-            PY
+            print(f"ColorPalette: {len(cases)} tests passed; covered {new[0].get('\''name'\'')}")'
       - store_test_results:
           path: ColorPalette.xml
       - run:
