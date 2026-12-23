@@ -1,0 +1,125 @@
+version: 2.1
+jobs:
+  verify-portable-bridge:
+    macos:
+      xcode: '27.1'
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: Test portable bridge contracts before and after the patch
+          no_output_timeout: 15m
+          command: |
+            set -euo pipefail
+            export BASE=34d8b989731f84cbdd9d4f301af4a5c8b0da5778 CANDIDATE=85f2c84883c48c8961cdc89778a83742cbdebcb1
+            test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+            test "$(git --no-pager diff --name-only HEAD^ HEAD)" = .circleci/config.yml
+            mkdir -p .build/bridge-probe/Tests/ProbeTests
+            cat > .build/bridge-probe/Package.swift \<<'BRIDGEPROBE_0'
+            // swift-tools-version: 5.9
+            import Foundation
+            import PackageDescription
+            
+            let root = ProcessInfo.processInfo.environment["BRIDGE_REPO"]!
+            let package = Package(
+                name: "BridgeProbe",
+                platforms: [.macOS(.v10_13)],
+                dependencies: [.package(path: root + "/packages/LoomTelegram"), .package(path: root + "/packages/Loom")],
+                targets: [.testTarget(name: "ProbeTests", dependencies: [.product(name: "LoomTelegram", package: "LoomTelegram"), .product(name: "LoomCore", package: "Loom")])]
+            )
+            BRIDGEPROBE_0
+            cat > .build/bridge-probe/Tests/ProbeTests/BridgeTests.swift \<<'BRIDGEPROBE_1'
+            import Foundation
+            import LoomCore
+            import LoomTelegram
+            import XCTest
+            
+            private final class Host: LoomHost, LoomFocusTarget {
+                var frame = CGRect(x: 2, y: 3, width: 5, height: 7)
+                var bounds: CGRect { frame }
+                var isHidden = false
+                var childHosts: [LoomHost] { [] }
+                func removeFromSuperview() {}
+            }
+            private final class Pages: HostedPage, PageStripSource, LoomPageFocusing {
+                let host = Host()
+                var focused: LoomFocusTarget?
+                var selected = -1
+                var pageHost: LoomHost { host }
+                func firstResponder() -> LoomFocusTarget? { focused }
+                func pageIdentifier(for object: Any) -> String { object as? String ?? "" }
+                func pageFrame(for object: Any) -> CGRect { host.frame }
+                func makePage(for identifier: String) -> HostedPage { self }
+                func prepare(_ page: HostedPage, for object: Any) {}
+                func pageTransitionBegan() {}
+                func pageTransitionEnded() {}
+                func pageSelectionChanged(to index: Int) { selected = index }
+            }
+            private enum Key: LoomControllerAttachmentKey { typealias Value = Host }
+            private func typed<K: LoomControllerAttachmentKey>(_: K.Type, _ x: K.Value) -> K.Value { x }
+            
+            final class BridgeTests: XCTestCase {
+                func testPublicContract() throws {
+                    let pages = Pages(), source: PageStripSource = pages
+                    let id = source.pageIdentifier(for: "one"), page = source.makePage(for: id)
+                    XCTAssertEqual(id, "one")
+                    XCTAssertTrue(page.pageHost === typed(Key.self, pages.host))
+                    XCTAssertEqual(source.pageFrame(for: id), CGRect(x: 2, y: 3, width: 5, height: 7))
+                    let target = try XCTUnwrap(page as? LoomPageFocusing)
+                    XCTAssertNil(target.firstResponder())
+                    pages.focused = pages.host
+                    XCTAssertTrue(target.firstResponder() === pages.host)
+                    source.pageSelectionChanged(to: 2)
+                    XCTAssertEqual(pages.selected, 2)
+                }
+            }
+            BRIDGEPROBE_1
+            cat > .build/bridge-probe/verify.sh \<<'BRIDGEPROBE_2'
+            set -euo pipefail
+            export BRIDGE_REPO="$PWD"
+            unset LOOM_PORTABLE
+            git --no-pager diff --check "$BASE" "$CANDIDATE"
+            git --no-pager diff --numstat "$BASE" "$CANDIDATE" -- '*.swift' | awk '{n++; sum += $1-$2} END { print "Net Swift lines:", sum; exit !(n && sum <= 0) }'
+            git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom tools/agent-harness
+            test "$(git -C packages/Loom rev-parse HEAD)" = 73c76bae8c8831ad5041e99dfe990603f31fbef8
+            xcodebuild -version
+            sw_vers
+            
+            scratch="$BRIDGE_REPO/.build/bridge-probe"
+            for rev in "$BASE" "$CANDIDATE"; do
+              git -c advice.detachedHead=false checkout --detach "$rev"
+              python3 -B tools/lint-platform --ci
+              python3 -B tools/lint-portable --ci
+              python3 -B tools/lint-deps --ci > "$scratch/deps-$rev.txt" 2>&1 || true
+              awk '/^New violations /{on=1; next} on && /^[[:space:]]*\[/{print; next} on && NF{on=0}' "$scratch/deps-$rev.txt" | sort > "$scratch/violations-$rev.txt"
+              if grep -q '^error:' "$scratch/deps-$rev.txt"; then cat "$scratch/deps-$rev.txt"; exit 1; fi
+              printf '%s: ' "$rev"
+              grep -l '"LoomAppKit"' packages/*/Package.swift | wc -l
+            done
+            diff -u "$scratch/violations-$BASE.txt" "$scratch/violations-$CANDIDATE.txt"
+            
+            git -c advice.detachedHead=false checkout --detach "$BASE"
+            set +e
+            swift test --package-path "$scratch" --scratch-path "$scratch/build-base" --filter BridgeTests.testPublicContract 2>&1 | tee "$scratch/base.log"
+            base_result=$?
+            set -e
+            test "$base_result" -ne 0
+            grep -E "cannot find type '(HostedPage|PageStripSource|LoomPageFocusing|LoomControllerAttachmentKey)'" "$scratch/base.log"
+            
+            git -c advice.detachedHead=false checkout --detach "$CANDIDATE"
+            swift test --package-path "$scratch" --scratch-path "$scratch/build-candidate" --filter BridgeTests.testPublicContract 2>&1 | tee "$scratch/candidate.log"
+            grep -E 'BridgeTests.testPublicContract.*passed' "$scratch/candidate.log"
+            grep -E 'Executed 1 test, with 0 failures' "$scratch/candidate.log"
+            BRIDGEPROBE_2
+            bash .build/bridge-probe/verify.sh
+      - store_artifacts:
+          path: .build/bridge-probe/base.log
+      - store_artifacts:
+          path: .build/bridge-probe/candidate.log
+workflows:
+  verify:
+    jobs:
+      - verify-portable-bridge:
+          filters:
+            branches:
+              only: ci-2816-portable-contracts-v2
