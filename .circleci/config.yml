@@ -15,9 +15,9 @@ jobs:
             $root apt-get update
             $root apt-get install -y --no-install-recommends ca-certificates curl ffmpeg git imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers libvulkan1 pkg-config x11-apps x11-utils xdotool xvfb xauth xfonts-base
             ffmpeg -hide_banner -decoders | grep libvpx-vp9
-            curl -fsSLo /tmp/loom-rustup-init https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init
-            chmod 0755 /tmp/loom-rustup-init
-            /tmp/loom-rustup-init -y --no-modify-path --default-toolchain 1.100.0 --profile minimal
+            curl -fsSLo /tmp/rustup-init https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init
+            chmod 0755 /tmp/rustup-init
+            /tmp/rustup-init -y --no-modify-path --default-toolchain 1.100.0 --profile minimal
             swift --version
       - run:
           name: Measure both unmodified Loom scenes and count clipped image work separately
@@ -41,4 +41,4 @@ workflows:
       - compare-two-loom-baselines:
           filters:
             branches:
-              only: ci-loom-arena-pair-baseline
+              only: ci-loom-arena-pair-baseline-v2
