@@ -10,6 +10,8 @@ jobs:
       GIT_PAGER: "cat"
       PAGER: "cat"
       GIT_TERMINAL_PROMPT: "0"
+      GIT_HTTP_LOW_SPEED_LIMIT: "1"
+      GIT_HTTP_LOW_SPEED_TIME: "60"
       HOMEBREW_NO_ANALYTICS: "1"
       CMAKE_POLICY_VERSION_MINIMUM: "3.5"
       CARGO_PROFILE_RELEASE_STRIP: "false"
@@ -31,6 +33,10 @@ jobs:
             xcodebuild -version | tee "$CM_BUILD_DIR/xcode-version.txt"
             grep -Eq '^Xcode 26\.4\.1($|[[:space:]])' "$CM_BUILD_DIR/xcode-version.txt"
             sw_vers
+            uname -m
+            test "$(uname -m)" = arm64
+            df -h .
+            xcrun swift --version
             git --no-pager diff --stat origin/loom HEAD
       - run:
           name: "Prepare preinstalled tools and missing Homebrew packages"
@@ -69,11 +75,8 @@ jobs:
             ensure_tool glibtool libtool
             ensure_tool automake automake
             ensure_tool pkg-config pkg-config
-            ensure_tool cargo rust
             ensure_formula openssl@3
             ensure_formula zlib
-            cargo --version
-            rustc --version
             ninja --version
       - run:
           name: "Install pinned Meson without Homebrew and smoke-test clang"
@@ -110,6 +113,39 @@ jobs:
               [[ "$attempt" != 3 ]] || exit 1
               sleep "$((attempt * 10))"
             done
+      - run:
+          name: "Install and verify the repository-pinned Rust toolchain"
+          no_output_timeout: 5m
+          command: |
+            set -euo pipefail
+            export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+            pin=submodules/telegram-ios/third-party/mtproto-engine/rust-toolchain.toml
+            test -f "$pin"
+            toolchain="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$pin")"
+            [[ "$toolchain" =~ ^[A-Za-z0-9._-]+$ ]]
+            printf 'Using Rust toolchain pinned by Telegram: %s\n' "$toolchain"
+            if ! command -v rustup >/dev/null 2>&1; then
+              tmp="$(mktemp -d)"
+              trap 'rm -rf "$tmp"' EXIT
+              url=https://static.rust-lang.org/rustup/dist/aarch64-apple-darwin/rustup-init
+              curl --proto '=https' --tlsv1.2 -fSL --retry 2 --connect-timeout 15 --max-time 60 "$url.sha256" -o "$tmp/rustup-init.sha256"
+              curl --proto '=https' --tlsv1.2 -fSL --retry 2 --connect-timeout 15 --max-time 120 "$url" -o "$tmp/rustup-init"
+              digest="$(awk 'NR==1 {print $1}' "$tmp/rustup-init.sha256")"
+              [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+              (cd "$tmp"; printf '%s  %s\n' "$digest" rustup-init | shasum -a 256 -c -)
+              chmod u+x "$tmp/rustup-init"
+              "$tmp/rustup-init" -y --no-modify-path --profile minimal --default-toolchain none
+            fi
+            rustup --version
+            rustup toolchain install "$toolchain" --profile minimal
+            rustup target add --toolchain "$toolchain" aarch64-apple-darwin x86_64-apple-darwin
+            rustup default "$toolchain"
+            rustup run "$toolchain" rustc --version
+            rustup run "$toolchain" cargo --version
+            targets="$(rustup target list --installed --toolchain "$toolchain")"
+            printf '%s\n' "$targets"
+            printf '%s\n' "$targets" | grep -qx 'aarch64-apple-darwin'
+            printf '%s\n' "$targets" | grep -qx 'x86_64-apple-darwin'
       - run:
           name: "Verify lint baselines"
           no_output_timeout: 20m
