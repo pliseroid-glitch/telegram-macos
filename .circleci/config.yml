@@ -20,16 +20,14 @@ jobs:
           name: Isolate BundledScreensTests and compile the changed Swift adapter
           command: |
             set -euo pipefail
-            python3 - <<'PY'
-            from pathlib import Path
+            python3 -c '            from pathlib import Path
             import re
             manifest = Path("packages/LoomTelegram/Package.swift")
             source = manifest.read_text()
-            target = r'(?ms)^        \.testTarget\(\s*\n            name: "LoomTelegramUITests",\n.*?^            \]\),\n'
+            target = r'\''(?ms)^        \.testTarget\(\s*\n            name: "LoomTelegramUITests",\n.*?^            \]\),\n'\''
             result, count = re.subn(target, "", source)
-            assert count == 1 and 'name: "LoomTelegramTests"' in result
-            manifest.write_text(result)
-            PY
+            assert count == 1 and '\''name: "LoomTelegramTests"'\'' in result
+            manifest.write_text(result)'
             cp packages/FeatureScreensUI/Sources/FeatureScreensUI/SidebarUI/SidebarFolderDropArtwork.swift packages/LoomTelegram/Tests/LoomTelegramTests/CP62SidebarFolderDropArtworkProbe.swift
       - run:
           name: Compile the bundled sidebar and run LoomTelegram fixtures
