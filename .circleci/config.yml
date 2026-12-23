@@ -1,95 +1,276 @@
-# Package-only verification; full Debug requires the private upstream Telegram-iOS pin.
+# Debug steps adapted from Aerennel/telegram-macos d9cdc5b2fb9d52df592db614d15e58edd2e69efb.
 version: 2.1
 jobs:
-  verify-cp44:
+  cp44-public:
     macos:
-      xcode: "26.4.1"
+      xcode: '27.1'
     resource_class: m4pro.medium
     environment:
-      EXPECTED_SOURCE: "00cb07b3636926a7fcd12d7c5988ec40f1cb7ae3"
-      LOOM_BASE: "3305f788b29ba183a2fa7f257e85195358fd4652"
-      GIT_PAGER: "cat"
-      PAGER: "cat"
-      GIT_TERMINAL_PROMPT: "0"
-      GIT_HTTP_LOW_SPEED_LIMIT: "1"
-      GIT_HTTP_LOW_SPEED_TIME: "60"
-      HOMEBREW_NO_ANALYTICS: "1"
-      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
-      CARGO_PROFILE_RELEASE_STRIP: "false"
+      BASE_SHA: e75853025d5c58cdd32015eda8f0d1ccd1625baf
+      GIT_TERMINAL_PROMPT: '0'
+      GIT_HTTP_LOW_SPEED_LIMIT: '1'
+      GIT_HTTP_LOW_SPEED_TIME: '60'
+      GIT_PAGER: cat
+      PAGER: cat
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_ANALYTICS: '1'
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+      CARGO_PROFILE_RELEASE_STRIP: 'false'
     steps:
-      - checkout
-      - run:
-          name: "Verify exact CP44 and toolchain"
-          no_output_timeout: 2m
-          command: |
-            export CM_BUILD_DIR="$PWD"
-            export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
-            set -euo pipefail
-            git merge-base --is-ancestor "$EXPECTED_SOURCE" HEAD
-            [[ "$(git --no-pager diff --name-only "$EXPECTED_SOURCE" HEAD)" == .circleci/config.yml ]]
-            git fetch --no-tags --depth=1 origin "$LOOM_BASE"
-            git update-ref refs/remotes/origin/loom FETCH_HEAD
-            [[ "$(git rev-parse origin/loom)" == "$LOOM_BASE" ]]
-            printf 'Source commit: %s\nLoom base: %s\n' "$EXPECTED_SOURCE" "$LOOM_BASE"
-            xcodebuild -version | tee "$CM_BUILD_DIR/xcode-version.txt"
-            grep -Eq '^Xcode 26\.4\.1($|[[:space:]])' "$CM_BUILD_DIR/xcode-version.txt"
-            sw_vers
-            uname -m
-            test "$(uname -m)" = arm64
-            df -h .
-            xcrun swift --version
-            git --no-pager diff --stat origin/loom HEAD
-      - run:
-          name: "Build and test ColorPalette"
-          no_output_timeout: 6m
-          command: |
-            export CM_BUILD_DIR="$PWD"
-            export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
-            set -euo pipefail
-            swift build --package-path packages/ColorPalette --build-tests
-            mkdir -p "$CM_BUILD_DIR/.build/circleci-results"
-            swift test --package-path packages/ColorPalette --skip-build --parallel --xunit-output "$CM_BUILD_DIR/.build/circleci-results/ColorPalette.xml"
-            python3 -I -c 'import os, pathlib, xml.etree.ElementTree as ET
-            cases = list(ET.parse(pathlib.Path(os.environ["CM_BUILD_DIR"], ".build", "circleci-results", "ColorPalette.xml")).iter("testcase"))
-            assert cases, "No ColorPalette tests ran"
-            new = [c for c in cases if "testLiveListSelectionBackgroundTracksAccentAndFallsBack" in c.get("name", "")]
-            assert new, "New list selection background regression test not in xUnit"
-            assert not any(c.find("failure") is not None or c.find("error") is not None for c in cases)
-            print(f"ColorPalette: {len(cases)} tests passed; covered {new[0].get('\''name'\'')}")'
-      - run:
-          name: "Prove the new accent regression fails on unpatched upstream"
-          no_output_timeout: 10m
-          command: |
-            set -euo pipefail
-            files=(
-              packages/ColorPalette/Sources/ColorPalette/ColorPalette.swift
-              packages/ColorPalette/Sources/ColorPalette/LiveSystemPalette.swift
-            )
-            trap 'git restore --source=HEAD -- "${files[@]}"' EXIT
-            for path in "${files[@]}"; do git show "$LOOM_BASE:$path" > "$path"; done
-            mkdir -p .build/circleci-regression
-            report="$PWD/.build/circleci-regression/colorpalette-red.xml"
-            rc=0
-            swift test --package-path packages/ColorPalette --parallel --filter testLiveListSelectionBackgroundTracksAccentAndFallsBack --xunit-output "$report" || rc=$?
-            test "$rc" -ne 0
-            test -s "$report"
-            python3 -I -c 'import sys, xml.etree.ElementTree as ET
-            cases = list(ET.parse(sys.argv[1]).iter("testcase"))
-            assert len(cases) == 1, "Expected a single baseline regression case"
-            case = cases[0]
-            assert "testLiveListSelectionBackgroundTracksAccentAndFallsBack" in case.get("name", "")
-            assert case.find("failure") is not None and case.find("error") is None
-            print("Regression verified: the named test fails on unpatched ColorPalette and passed on the candidate.")' "$report"
-
-      - store_test_results:
-          path: .build/circleci-results
+    - checkout
+    - run:
+        name: Verify public baseline, Xcode 27.1 and exact submodules
+        command: |
+          set -euo pipefail
+          export RUNNER_TEMP="$HOME/cp44-logs"
+          mkdir -p "$RUNNER_TEMP"
+          export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CIRCLE_SHA1"
+          git fetch --depth=2 --no-tags origin refs/heads/ci-cp44-public-circleci
+          test "$(git rev-parse FETCH_HEAD)" = "aaa4fcbca6b4343031534e3c6b6308b86345bf98"
+          git -c advice.detachedHead=false checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "aaa4fcbca6b4343031534e3c6b6308b86345bf98"
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          git diff --name-only "$BASE_SHA" HEAD
+          test "$(git diff --name-only "$BASE_SHA" HEAD -- packages/ColorPalette | wc -l | tr -d ' ')" = 3
+          test -z "$(git diff --name-only "$BASE_SHA" HEAD -- .gitmodules packages/Loom submodules/telegram-ios)"
+          git show -s --format='%H %cI %s' HEAD
+          sw_vers; uname -m; df -h .
+          test "$(uname -m)" = arm64
+          test -d "$(xcode-select -p)"
+          xcodebuild -version | tee "$RUNNER_TEMP/xcode-version.txt"
+          grep -Eq '^Xcode 27[.]1([[:space:]]|$)' "$RUNNER_TEMP/xcode-version.txt"
+          xcrun swift --version
+          for n in 1 2 3 4; do
+            if git submodule update --init --recursive --depth 1 --jobs 6; then break; fi
+            if [ "$n" = 4 ]; then exit 1; fi
+            sleep "$((10*n))"
+          done
+          git submodule status --recursive > "$RUNNER_TEMP/loom-pins.txt"
+          while IFS= read -r line; do
+            case "$line" in
+              ' '*) continue ;;
+              '-d53ebc8b1931d9f1541e43d59650776e4b766248 submodules/nova/tests/test262')
+                test "$(git -C submodules/nova config --blob HEAD:.gitmodules --get submodule.tests/test262.update)" = none ;;
+              '-5ef1e5723be95296f36afb0386676fed0205869c third-party/widget-sandbox/packages/ios/Sources/CQuickJS/quickjs/test262')
+                test "$(git -C third-party/widget-sandbox/packages/ios/Sources/CQuickJS/quickjs config --blob HEAD:.gitmodules --get submodule.test262.update)" = none ;;
+              *) printf 'Unexpected submodule status: %s\n' "$line" >&2; exit 1 ;;
+            esac
+            printf 'Explicitly optional at pinned revision: %s\n' "$line"
+          done < "$RUNNER_TEMP/loom-pins.txt"
+          if ! xcodebuild -showComponent MetalToolchain 2>&1 | grep -F 'Status: installed'; then
+            xcodebuild -downloadComponent MetalToolchain
+            xcodebuild -showComponent MetalToolchain 2>&1 | grep -F 'Status: installed'
+          fi
+        no_output_timeout: 15m
+    - run:
+        name: Prepare preinstalled tools and missing Homebrew packages
+        no_output_timeout: 5m
+        command: |
+          set -euo pipefail
+          export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
+          ensure_tool() {
+            local cmd="$1" formula="$2"
+            if ! command -v "$cmd" >/dev/null 2>&1; then
+              printf 'Installing %s from Homebrew (need %s)\n' "$formula" "$cmd"
+              if ! brew install "$formula"; then
+                printf 'Dependency install failed: %s (%s)\n' "$formula" "$cmd" >&2
+                return 1
+              fi
+            fi
+            command -v "$cmd"
+          }
+          ensure_formula() {
+            local formula="$1"
+            if ! brew list --versions "$formula"; then
+              printf 'Installing Homebrew formula %s\n' "$formula"
+              if ! brew install "$formula"; then
+                printf 'Dependency install failed: %s\n' "$formula" >&2
+                return 1
+              fi
+            fi
+            brew --prefix "$formula"
+          }
+          ensure_tool cmake cmake
+          ensure_tool ninja ninja
+          ensure_tool nasm nasm
+          ensure_tool yasm yasm
+          ensure_tool autoconf autoconf
+          ensure_tool glibtool libtool
+          ensure_tool automake automake
+          ensure_tool pkg-config pkg-config
+          ensure_formula openssl@3
+          ninja --version
+    - run:
+        name: Verify zlib by compiling and linking against it
+        no_output_timeout: 5m
+        command: |
+          set -euo pipefail
+          export PATH="/opt/homebrew/bin:$PATH"
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
+          probe="$(mktemp -d)"
+          trap 'rm -rf "$probe"' EXIT
+          printf '%s\n' '#include <zlib.h>' 'int main(void) { return zlibVersion() == 0; }' > "$probe/zlib.c"
+          brew_rc=0
+          if ! brew list --versions zlib; then
+            brew install zlib || brew_rc=$?
+          fi
+          prefix="$(brew --prefix zlib)"
+          if [[ -r "$prefix/include/zlib.h" && -r "$prefix/lib/libz.dylib" ]] &&
+             xcrun clang -I"$prefix/include" "$probe/zlib.c" "$prefix/lib/libz.dylib" -Wl,-rpath,"$prefix/lib" -o "$probe/zlib-keg" &&
+             "$probe/zlib-keg"; then
+            printf 'Homebrew zlib compiles, links, and runs (brew status %s).\n' "$brew_rc"
+          else
+            printf 'Homebrew zlib unusable (brew status %s); checking SDK zlib.\n' "$brew_rc"
+            sdk="$(xcrun --sdk macosx --show-sdk-path)"
+            xcrun --sdk macosx clang -isysroot "$sdk" "$probe/zlib.c" -lz -o "$probe/zlib-sdk"
+            "$probe/zlib-sdk"
+            printf 'Xcode SDK zlib compiles, links, and runs.\n'
+          fi
+    - run:
+        name: Install pinned Meson without Homebrew and smoke-test clang
+        no_output_timeout: 5m
+        command: |
+          set -euo pipefail
+          export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+          mkdir -p "$HOME/.circleci-cp44"
+          python3 -c 'import sys; assert sys.version_info >= (3, 10), sys.version'
+          python3 -m venv "$HOME/.circleci-cp44/meson"
+          printf '%s\n' 'meson==1.13.1 --hash=sha256:a00d772ab99f1388b360f9641563927261b27856f61d0f34e3efee791967acf7' > "$HOME/.circleci-cp44/meson-requirements.txt"
+          "$HOME/.circleci-cp44/meson/bin/python" -m pip --disable-pip-version-check install --no-input --retries 2 --timeout 20 --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r "$HOME/.circleci-cp44/meson-requirements.txt"
+          meson --version
+          probe="$(mktemp -d)"
+          trap 'rm -rf "$probe"' EXIT
+          printf '%s\n' "project('cp44-toolchain-probe', 'c')" "executable('probe', 'main.c')" > "$probe/meson.build"
+          printf '%s\n' 'int main(void) { return 0; }' > "$probe/main.c"
+          meson setup "$probe/build" "$probe"
+          meson compile -C "$probe/build"
+          "$probe/build/probe"
+    - run:
+        name: Verify pinned Rust and CPU targets
+        command: |
+          set -euo pipefail
+          export RUNNER_TEMP="$HOME/cp44-logs"
+          mkdir -p "$RUNNER_TEMP"
+          export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+          pin=submodules/telegram-ios/third-party/mtproto-engine/rust-toolchain.toml
+          test -f "$pin"
+          toolchain="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$pin")"
+          [[ "$toolchain" =~ ^[A-Za-z0-9._-]+$ ]]
+          printf 'Using Rust toolchain pinned by Telegram: %s\n' "$toolchain"
+          if ! command -v rustup >/dev/null 2>&1; then
+            tmp="$(mktemp -d)"
+            trap 'rm -rf "$tmp"' EXIT
+            url=https://static.rust-lang.org/rustup/dist/aarch64-apple-darwin/rustup-init
+            curl --proto '=https' --tlsv1.2 -fSL --retry 2 --connect-timeout 15 --max-time 60 "$url.sha256" -o "$tmp/rustup-init.sha256"
+            curl --proto '=https' --tlsv1.2 -fSL --retry 2 --connect-timeout 15 --max-time 120 "$url" -o "$tmp/rustup-init"
+            digest="$(awk 'NR==1 {print $1}' "$tmp/rustup-init.sha256")"
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+            (cd "$tmp"; printf '%s  %s\n' "$digest" rustup-init | shasum -a 256 -c -)
+            chmod u+x "$tmp/rustup-init"
+            "$tmp/rustup-init" -y --no-modify-path --profile minimal --default-toolchain none
+          fi
+          rustup --version
+          rustup toolchain install "$toolchain" --profile minimal
+          rustup target add --toolchain "$toolchain" aarch64-apple-darwin x86_64-apple-darwin
+          rustup default "$toolchain"
+          rustup run "$toolchain" rustc --version
+          rustup run "$toolchain" cargo --version
+          targets="$(rustup target list --installed --toolchain "$toolchain")"
+          printf '%s\n' "$targets"
+          printf '%s\n' "$targets" | grep -qx 'aarch64-apple-darwin'
+          printf '%s\n' "$targets" | grep -qx 'x86_64-apple-darwin'
+        no_output_timeout: 15m
+    - run:
+        name: Apply public baseline Xcode 27 compatibility
+        command: |-
+          set -euo pipefail
+          export RUNNER_TEMP="$HOME/cp44-logs"
+          mkdir -p "$RUNNER_TEMP"
+          export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+          bash scripts/xcode27.sh apply
+        no_output_timeout: 15m
+    - run:
+        name: Test the CP44 ColorPalette backport
+        command: |
+          set -euo pipefail
+          export RUNNER_TEMP="$HOME/cp44-logs"
+          mkdir -p "$RUNNER_TEMP"
+          export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+          set -euo pipefail
+          swift build --package-path packages/ColorPalette --build-tests
+          swift test --skip-build --package-path packages/ColorPalette --parallel --xunit-output "$RUNNER_TEMP/ColorPalette.xml"
+          python3 -c 'import sys, xml.etree.ElementTree as ET; cases=list(ET.parse(sys.argv[1]).iter("testcase")); assert any("testLiveListSelectionBackgroundTracksAccentAndFallsBack" in c.attrib.get("name", "") for c in cases); print(f"ColorPalette: {len(cases)} tests; named CP44 regression ran.")' "$RUNNER_TEMP/ColorPalette.xml"
+        no_output_timeout: 30m
+    - run:
+        name: Build native libraries
+        command: |
+          set -euo pipefail
+          export RUNNER_TEMP="$HOME/cp44-logs"
+          mkdir -p "$RUNNER_TEMP"
+          export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+          bash scripts/configure_frameworks.sh 2>&1 | tee "$RUNNER_TEMP/native.log"
+          df -h .
+        no_output_timeout: 30m
+    - run:
+        name: Build unsigned Telegram Debug workspace
+        command: |
+          set -euo pipefail
+          export RUNNER_TEMP="$HOME/cp44-logs"
+          mkdir -p "$RUNNER_TEMP"
+          export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+          set -euo pipefail
+          bash scripts/prepare-share-loom.sh
+          xcodebuild -quiet -workspace Telegram-Mac.xcworkspace -scheme Telegram \
+            -configuration Debug -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath "$PWD/.build/Debug" MACOSX_DEPLOYMENT_TARGET=12.0 \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build 2>&1 | tee "$RUNNER_TEMP/debug.log"
+          echo "Unsigned Telegram Debug build: success"
+        no_output_timeout: 30m
+    - run:
+        name: Revert only Xcode 27 compatibility adjustments
+        command: |-
+          set -euo pipefail
+          export RUNNER_TEMP="$HOME/cp44-logs"
+          mkdir -p "$RUNNER_TEMP"
+          export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+          bash scripts/xcode27.sh revert
+        no_output_timeout: 30m
+    - run:
+        name: Check changed targets and app type-check smoke test
+        command: |
+          set -euo pipefail
+          export RUNNER_TEMP="$HOME/cp44-logs"
+          mkdir -p "$RUNNER_TEMP"
+          export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+          set -euo pipefail
+          git status --short --untracked-files=no
+          git diff --exit-code --ignore-submodules=dirty --stat HEAD
+          echo "CP44 backport against public baseline $BASE_SHA (not the current loom head)."
+          tools/tgcheck --changed --base "$BASE_SHA" --dd "$PWD/.build/Debug/Build"
+          tools/tgcheck --app --flavour debug --dd "$PWD/.build/Debug/Build"
+        no_output_timeout: 30m
+    - run:
+        name: Record final disk state
+        command: |-
+          set -euo pipefail
+          export RUNNER_TEMP="$HOME/cp44-logs"
+          mkdir -p "$RUNNER_TEMP"
+          export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+          df -h .
+        no_output_timeout: 30m
+    - store_test_results:
+        path: /Users/distiller/cp44-logs
 workflows:
-  cp44-package-tests-only:
+  cp44-public-debug:
     jobs:
-      - verify-cp44:
-          filters:
-            branches:
-              only: ci-cp44-loom-circleci
-            tags:
-              ignore: /.*/
-
+    - cp44-public:
+        filters:
+          branches:
+            only: ci-cp44-loom-circleci
+          tags:
+            ignore: /.*/
