@@ -76,8 +76,33 @@ jobs:
             ensure_tool automake automake
             ensure_tool pkg-config pkg-config
             ensure_formula openssl@3
-            ensure_formula zlib
             ninja --version
+      - run:
+          name: "Verify zlib by compiling and linking against it"
+          no_output_timeout: 5m
+          command: |
+            set -euo pipefail
+            export PATH="/opt/homebrew/bin:$PATH"
+            export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
+            probe="$(mktemp -d)"
+            trap 'rm -rf "$probe"' EXIT
+            printf '%s\n' '#include <zlib.h>' 'int main(void) { return zlibVersion() == 0; }' > "$probe/zlib.c"
+            brew_rc=0
+            if ! brew list --versions zlib; then
+              brew install zlib || brew_rc=$?
+            fi
+            prefix="$(brew --prefix zlib)"
+            if [[ -r "$prefix/include/zlib.h" && -r "$prefix/lib/libz.dylib" ]] &&
+               xcrun clang -I"$prefix/include" "$probe/zlib.c" "$prefix/lib/libz.dylib" -Wl,-rpath,"$prefix/lib" -o "$probe/zlib-keg" &&
+               "$probe/zlib-keg"; then
+              printf 'Homebrew zlib compiles, links, and runs (brew status %s).\n' "$brew_rc"
+            else
+              printf 'Homebrew zlib unusable (brew status %s); checking SDK zlib.\n' "$brew_rc"
+              sdk="$(xcrun --sdk macosx --show-sdk-path)"
+              xcrun --sdk macosx clang -isysroot "$sdk" "$probe/zlib.c" -lz -o "$probe/zlib-sdk"
+              "$probe/zlib-sdk"
+              printf 'Xcode SDK zlib compiles, links, and runs.\n'
+            fi
       - run:
           name: "Install pinned Meson without Homebrew and smoke-test clang"
           no_output_timeout: 5m
