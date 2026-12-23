@@ -1,0 +1,38 @@
+version: 2.1
+jobs:
+  gpui-baseline:
+    macos:
+      xcode: '27.1'
+    resource_class: m4pro.medium
+    steps:
+      - run:
+          name: Build current Loom and measure real GPUI scenes
+          no_output_timeout: 15m
+          command: |
+            set -euo pipefail
+            out="$HOME/loom630-results"
+            mkdir -p "$out" "$HOME/loom630-base"
+            xcodebuild -version | tee "$out/toolchain.txt"
+            sw_vers | tee -a "$out/toolchain.txt"
+            xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+            curl --proto '=https' --tlsv1.2 -fsSLo /tmp/loom630-rustup.sh https://sh.rustup.rs
+            sh /tmp/loom630-rustup.sh -y --no-modify-path --profile minimal --default-toolchain 1.100.0
+            export PATH="$HOME/.cargo/bin:$PATH"
+            export CARGO_NET_GIT_FETCH_WITH_CLI=true
+            git -C "$HOME/loom630-base" init -q
+            git -C "$HOME/loom630-base" fetch --no-tags --depth=1 https://github.com/TelegramMessenger/Loom.git 6be5e51e483f3e567c8a3404af7fd876d41b3910
+            git -C "$HOME/loom630-base" checkout -q --detach FETCH_HEAD
+            cd "$HOME/loom630-base"
+            test "$(git rev-parse HEAD)" = 6be5e51e483f3e567c8a3404af7fd876d41b3910
+            bash Devkit/gpui/build.sh 2>&1 | tee "$out/gpui-build.log"
+            python3 tools/arena/arena run --backend gpui --runs 3 --json "$out/base.json" --snapshots "$out/base-snapshots" media-viewer-morph everything-window media-grid-zoom 2>&1 | tee "$out/arena.log"
+            jq -e '.platform == "macos-gpui" and ([.benches[].tracks.memory.batches[]] | length > 0) and ([.benches[].failed | length] | all(. == 0))' "$out/base.json"
+      - store_artifacts:
+          path: /Users/distiller/loom630-results
+workflows:
+  gpui-baseline-smoke:
+    jobs:
+      - gpui-baseline:
+          filters:
+            branches:
+              only: ci-loom630-baseline-6be5e51
