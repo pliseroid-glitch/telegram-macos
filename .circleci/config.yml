@@ -47,7 +47,8 @@ jobs:
                     let tools = LoomDeveloperTools(root: root, profile: .telegram)
                     let prelude = try LoomCompiler.PreparedPrelude(LoomPrelude.telegram)
                     let libraries = LoomTelegramLibraries.registry()
-                    XCTAssertFalse(try LoomScreenBuild.compile(file: screen, prelude: prelude, libraries: libraries).binary.isEmpty)
+                    let binary = try XCTUnwrap(try LoomScreenBuild.compile(file: screen, prelude: prelude, libraries: libraries).binary)
+                    XCTAssertFalse(binary.isEmpty)
                     let names: Set<String> = [
                         "the drop ghost belongs to the folder the shared selected id picks",
                         "reordering a selected folder keeps the drop ghost on the moved row",
@@ -66,11 +67,11 @@ jobs:
                     for result in targeted { print("CP62 baseline \(result.passed ? "PASS" : "FAIL"): \(result.name)") }
                 }
             }' > packages/LoomTelegram/Tests/LoomTelegramTests/CP62SidebarFixtureTests.swift
-            swift test -j 6 --package-path packages/LoomTelegram --filter CP62SidebarFixtureTests --parallel --xunit-output "$PWD/.build/cp62-results/sidebar.xml" | tee .build/cp62-results/sidebar.log
+            swift test -j 6 --package-path packages/LoomTelegram --filter CP62SidebarFixtureTests 2>&1 | tee .build/cp62-results/sidebar.log
             grep -E 'CP62: [1-9][0-9]* sidebar fixtures passed' .build/cp62-results/sidebar.log
             test "$(grep -c 'CP62 baseline FAIL:' .build/cp62-results/sidebar.log)" -eq 3
             test "$(grep -c 'CP62 baseline PASS:' .build/cp62-results/sidebar.log)" -eq 1
-      - store_test_results:
+      - store_artifacts:
           path: .build/cp62-results
 workflows:
   cp62-targeted-tests:
