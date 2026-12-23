@@ -1,0 +1,349 @@
+version: 2.1
+jobs:
+  verify-cp44:
+    macos:
+      xcode: "26.4.1"
+    resource_class: m4pro.medium
+    environment:
+      EXPECTED_SOURCE: "00cb07b3636926a7fcd12d7c5988ec40f1cb7ae3"
+      LOOM_BASE: "3305f788b29ba183a2fa7f257e85195358fd4652"
+      GIT_PAGER: "cat"
+      PAGER: "cat"
+      GIT_TERMINAL_PROMPT: "0"
+      GIT_HTTP_LOW_SPEED_LIMIT: "1"
+      GIT_HTTP_LOW_SPEED_TIME: "60"
+      HOMEBREW_NO_ANALYTICS: "1"
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+      CARGO_PROFILE_RELEASE_STRIP: "false"
+    steps:
+      - checkout
+      - run:
+          name: "Verify exact CP44 and toolchain"
+          no_output_timeout: 2m
+          command: |
+            export CM_BUILD_DIR="$PWD"
+            export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+            set -euo pipefail
+            git merge-base --is-ancestor "$EXPECTED_SOURCE" HEAD
+            [[ "$(git --no-pager diff --name-only "$EXPECTED_SOURCE" HEAD)" == .circleci/config.yml ]]
+            git fetch --no-tags --depth=1 origin "$LOOM_BASE"
+            git update-ref refs/remotes/origin/loom FETCH_HEAD
+            [[ "$(git rev-parse origin/loom)" == "$LOOM_BASE" ]]
+            printf 'Source commit: %s\nLoom base: %s\n' "$EXPECTED_SOURCE" "$LOOM_BASE"
+            xcodebuild -version | tee "$CM_BUILD_DIR/xcode-version.txt"
+            grep -Eq '^Xcode 26\.4\.1($|[[:space:]])' "$CM_BUILD_DIR/xcode-version.txt"
+            sw_vers
+            uname -m
+            test "$(uname -m)" = arm64
+            df -h .
+            xcrun swift --version
+            git --no-pager diff --stat origin/loom HEAD
+      - run:
+          name: "Prepare preinstalled tools and missing Homebrew packages"
+          no_output_timeout: 5m
+          command: |
+            set -euo pipefail
+            export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+            export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
+            ensure_tool() {
+              local cmd="$1" formula="$2"
+              if ! command -v "$cmd" >/dev/null 2>&1; then
+                printf 'Installing %s from Homebrew (need %s)\n' "$formula" "$cmd"
+                if ! brew install "$formula"; then
+                  printf 'Dependency install failed: %s (%s)\n' "$formula" "$cmd" >&2
+                  return 1
+                fi
+              fi
+              command -v "$cmd"
+            }
+            ensure_formula() {
+              local formula="$1"
+              if ! brew list --versions "$formula"; then
+                printf 'Installing Homebrew formula %s\n' "$formula"
+                if ! brew install "$formula"; then
+                  printf 'Dependency install failed: %s\n' "$formula" >&2
+                  return 1
+                fi
+              fi
+              brew --prefix "$formula"
+            }
+            ensure_tool cmake cmake
+            ensure_tool ninja ninja
+            ensure_tool nasm nasm
+            ensure_tool yasm yasm
+            ensure_tool autoconf autoconf
+            ensure_tool glibtool libtool
+            ensure_tool automake automake
+            ensure_tool pkg-config pkg-config
+            ensure_formula openssl@3
+            ninja --version
+      - run:
+          name: "Verify zlib by compiling and linking against it"
+          no_output_timeout: 5m
+          command: |
+            set -euo pipefail
+            export PATH="/opt/homebrew/bin:$PATH"
+            export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
+            probe="$(mktemp -d)"
+            trap 'rm -rf "$probe"' EXIT
+            printf '%s\n' '#include <zlib.h>' 'int main(void) { return zlibVersion() == 0; }' > "$probe/zlib.c"
+            brew_rc=0
+            if ! brew list --versions zlib; then
+              brew install zlib || brew_rc=$?
+            fi
+            prefix="$(brew --prefix zlib)"
+            if [[ -r "$prefix/include/zlib.h" && -r "$prefix/lib/libz.dylib" ]] &&
+               xcrun clang -I"$prefix/include" "$probe/zlib.c" "$prefix/lib/libz.dylib" -Wl,-rpath,"$prefix/lib" -o "$probe/zlib-keg" &&
+               "$probe/zlib-keg"; then
+              printf 'Homebrew zlib compiles, links, and runs (brew status %s).\n' "$brew_rc"
+            else
+              printf 'Homebrew zlib unusable (brew status %s); checking SDK zlib.\n' "$brew_rc"
+              sdk="$(xcrun --sdk macosx --show-sdk-path)"
+              xcrun --sdk macosx clang -isysroot "$sdk" "$probe/zlib.c" -lz -o "$probe/zlib-sdk"
+              "$probe/zlib-sdk"
+              printf 'Xcode SDK zlib compiles, links, and runs.\n'
+            fi
+      - run:
+          name: "Install pinned Meson without Homebrew and smoke-test clang"
+          no_output_timeout: 5m
+          command: |
+            set -euo pipefail
+            export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+            mkdir -p "$HOME/.circleci-cp44"
+            python3 -c 'import sys; assert sys.version_info >= (3, 10), sys.version'
+            python3 -m venv "$HOME/.circleci-cp44/meson"
+            printf '%s\n' 'meson==1.13.1 --hash=sha256:a00d772ab99f1388b360f9641563927261b27856f61d0f34e3efee791967acf7' > "$HOME/.circleci-cp44/meson-requirements.txt"
+            "$HOME/.circleci-cp44/meson/bin/python" -m pip --disable-pip-version-check install --no-input --retries 2 --timeout 20 --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r "$HOME/.circleci-cp44/meson-requirements.txt"
+            meson --version
+            probe="$(mktemp -d)"
+            trap 'rm -rf "$probe"' EXIT
+            printf '%s\n' "project('cp44-toolchain-probe', 'c')" "executable('probe', 'main.c')" > "$probe/meson.build"
+            printf '%s\n' 'int main(void) { return 0; }' > "$probe/main.c"
+            meson setup "$probe/build" "$probe"
+            meson compile -C "$probe/build"
+            "$probe/build/probe"
+      - run:
+          name: "Check out required submodules"
+          no_output_timeout: 8m
+          command: |
+            set -euo pipefail
+            export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+            git config --global --add url.https://github.com/.insteadOf git@github.com:
+            git config --global --add url.https://gitlab.com/.insteadOf git@gitlab.com:
+            git submodule sync --recursive
+            for attempt in 1 2 3; do
+              printf 'Submodule checkout attempt %s\n' "$attempt"
+              if git submodule update --init --recursive --depth 1 --jobs 6; then
+                git submodule status packages/Loom
+                [[ "$(git -C packages/Loom rev-parse HEAD)" == "$(git rev-parse "$LOOM_BASE:packages/Loom")" ]]
+                exit 0
+              fi
+              [[ "$attempt" != 3 ]] || exit 1
+              sleep "$((attempt * 10))"
+            done
+      - run:
+          name: "Install and verify the repository-pinned Rust toolchain"
+          no_output_timeout: 5m
+          command: |
+            set -euo pipefail
+            export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+            pin=submodules/telegram-ios/third-party/mtproto-engine/rust-toolchain.toml
+            test -f "$pin"
+            toolchain="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$pin")"
+            [[ "$toolchain" =~ ^[A-Za-z0-9._-]+$ ]]
+            printf 'Using Rust toolchain pinned by Telegram: %s\n' "$toolchain"
+            if ! command -v rustup >/dev/null 2>&1; then
+              tmp="$(mktemp -d)"
+              trap 'rm -rf "$tmp"' EXIT
+              url=https://static.rust-lang.org/rustup/dist/aarch64-apple-darwin/rustup-init
+              curl --proto '=https' --tlsv1.2 -fSL --retry 2 --connect-timeout 15 --max-time 60 "$url.sha256" -o "$tmp/rustup-init.sha256"
+              curl --proto '=https' --tlsv1.2 -fSL --retry 2 --connect-timeout 15 --max-time 120 "$url" -o "$tmp/rustup-init"
+              digest="$(awk 'NR==1 {print $1}' "$tmp/rustup-init.sha256")"
+              [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+              (cd "$tmp"; printf '%s  %s\n' "$digest" rustup-init | shasum -a 256 -c -)
+              chmod u+x "$tmp/rustup-init"
+              "$tmp/rustup-init" -y --no-modify-path --profile minimal --default-toolchain none
+            fi
+            rustup --version
+            rustup toolchain install "$toolchain" --profile minimal
+            rustup target add --toolchain "$toolchain" aarch64-apple-darwin x86_64-apple-darwin
+            rustup default "$toolchain"
+            rustup run "$toolchain" rustc --version
+            rustup run "$toolchain" cargo --version
+            targets="$(rustup target list --installed --toolchain "$toolchain")"
+            printf '%s\n' "$targets"
+            printf '%s\n' "$targets" | grep -qx 'aarch64-apple-darwin'
+            printf '%s\n' "$targets" | grep -qx 'x86_64-apple-darwin'
+      - run:
+          name: "Verify lint baselines"
+          no_output_timeout: 20m
+          command: |
+            export CM_BUILD_DIR="$PWD"
+            export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+            set -euo pipefail
+            python3 -I -c 'import re, subprocess, sys
+            names = ["lint-swift-size", "lint-deps", "lint-libraries", "lint-platform", "lint-skin-coverage", "lint-skin-branches", "lint-native-ui", "lint-screen-registrations"]
+            GREW = re.compile(r"^(.*?) (?:grew from \d+ to|is new \()\s*(\d+) lines")
+            def start(folder, name):
+                extra = ["--base", "origin/loom"] if name == "lint-native-ui" else []
+                return subprocess.Popen(["python3", "-B", "tools/" + name, "--ci", *extra], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            def finish(jobs):
+                return {name: (job.communicate()[0], job.returncode) for name, job in jobs.items()}
+            def problems(text):
+                sizes, lines = {}, set()
+                for line in text.splitlines():
+                    match = GREW.match(line)
+                    if match:
+                        sizes[match[1]] = int(match[2])
+                    elif not re.match(r"Swift lines:|lint-deps: \d", line):  # totals, not problems
+                        line = re.sub(r"\bin \d+(?:\.\d+)? s\b", "", line)  # run time
+                        lines.add(re.sub(r":\d+(?::\d+)?:", ":", line))
+                return sizes, lines
+            results = finish({n: start(".", n) for n in names})
+            failed = [n for n in names if results[n][1]]
+            # A problem that loom already has is not this pull request'\''s.
+            # Swift growth is reported but never fails (owner, 2026-12-21).
+            if failed:
+                base = "../loom-base"
+                subprocess.run(["git", "worktree", "add", "-q", "--detach", base, "origin/loom"], check=True)
+                for path in ("packages/Loom", "tools/agent-harness"):
+                    subprocess.run(["rm", "-rf", f"{base}/{path}"], check=True)
+                    subprocess.run(["cp", "-R", path, f"{base}/{path}"], check=True)
+                before = finish({n: start(base, n) for n in failed})
+            bad = False
+            for name in names:
+                text, code = results[name]
+                if not code:
+                    print("ok", name)
+                    continue
+                fresh = [text[-6000:]]
+                if before[name][1]:
+                    (sizes, lines), (old_sizes, old_lines) = problems(text), problems(before[name][0])
+                    fresh = [f"{unit}: {size} lines, {old_sizes.get(unit, '\''within its limit'\'')} on loom" for unit, size in sizes.items() if size > old_sizes.get(unit, 0)]
+                    fresh += sorted(lines - old_lines)
+                if name == "lint-swift-size" and code == 1 and problems(text)[0] and "Traceback" not in text:
+                    print("ok", name, "(growth is accepted)", *(f"{unit}: {size} lines" for unit, size in problems(text)[0].items()), sep="\n  ")
+                    continue
+                if fresh:
+                    bad = True
+                    print(f"FAILED {name}", *fresh, sep="\n  ")
+                else:
+                    print("ok", name, "(loom has open problems here, none added)")
+            sys.exit(bad)'
+      - run:
+          name: "Verify localization"
+          no_output_timeout: 20m
+          command: |
+            export CM_BUILD_DIR="$PWD"
+            export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+            set -euo pipefail
+            python3 -I -c 'import os, subprocess, sys
+            base = "../loom-base"
+            def stale(folder):
+                subprocess.run(["python3", "-B", "tools/l10n", "gen"], cwd=folder, check=True)
+                text = subprocess.run(["git", "--no-pager", "diff", "-U0", "--no-ext-diff", "--ignore-submodules=all"], cwd=folder, check=True, capture_output=True, text=True).stdout
+                files, path = {}, None
+                for line in text.splitlines():
+                    if line.startswith("diff --git "):
+                        path = line.split(" b/", 1)[1]
+                        files[path] = set()
+                    elif line[:1] in "+-" and not line.startswith(("+++ ", "--- ")):
+                        files[path].add(line)
+                return files
+            found = stale(".")
+            if found and not os.path.isdir(base):
+                subprocess.run(["git", "worktree", "add", "-q", "--detach", base, "origin/loom"], check=True)
+                subprocess.run(["rm", "-rf", base + "/packages/Loom"], check=True)
+                subprocess.run(["cp", "-R", "packages/Loom", base + "/packages/Loom"], check=True)
+            known = stale(base) if found else {}
+            fresh = {path: lines - known.get(path, set()) for path, lines in found.items()}
+            fresh = {path: lines for path, lines in fresh.items() if lines or path not in known}
+            for path, lines in fresh.items():
+                print("FAILED: run tools/l10n gen and commit", path, *sorted(lines)[:20], sep="\n  ")
+            if found and not fresh:
+                print("ok (loom has stale files here, none added)")
+            sys.exit(bool(fresh))'
+      - run:
+          name: "Build and test ColorPalette"
+          no_output_timeout: 20m
+          command: |
+            export CM_BUILD_DIR="$PWD"
+            export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+            set -euo pipefail
+            swift build --package-path packages/ColorPalette --build-tests
+            mkdir -p "$CM_BUILD_DIR/.build/circleci-results"
+            swift test --package-path packages/ColorPalette --skip-build --parallel --xunit-output "$CM_BUILD_DIR/.build/circleci-results/ColorPalette.xml"
+            python3 -I -c 'import os, pathlib, xml.etree.ElementTree as ET
+            cases = list(ET.parse(pathlib.Path(os.environ["CM_BUILD_DIR"], ".build", "circleci-results", "ColorPalette.xml")).iter("testcase"))
+            assert cases, "No ColorPalette tests ran"
+            new = [c for c in cases if "testLiveListSelectionBackgroundTracksAccentAndFallsBack" in c.get("name", "")]
+            assert new, "New list selection background regression test not in xUnit"
+            assert not any(c.find("failure") is not None or c.find("error") is not None for c in cases)
+            print(f"ColorPalette: {len(cases)} tests passed; covered {new[0].get('\''name'\'')}")'
+      - store_test_results:
+          path: .build/circleci-results
+      - run:
+          name: "Prove the new accent regression fails on unpatched upstream"
+          no_output_timeout: 10m
+          command: |
+            set -euo pipefail
+            files=(
+              packages/ColorPalette/Sources/ColorPalette/ColorPalette.swift
+              packages/ColorPalette/Sources/ColorPalette/LiveSystemPalette.swift
+            )
+            trap 'git restore --source=HEAD -- "${files[@]}"' EXIT
+            for path in "${files[@]}"; do git show "$LOOM_BASE:$path" > "$path"; done
+            mkdir -p .build/circleci-regression
+            report="$PWD/.build/circleci-regression/colorpalette-red.xml"
+            rc=0
+            swift test --package-path packages/ColorPalette --parallel --filter testLiveListSelectionBackgroundTracksAccentAndFallsBack --xunit-output "$report" || rc=$?
+            test "$rc" -ne 0
+            test -s "$report"
+            python3 -I -c 'import sys, xml.etree.ElementTree as ET
+            cases = list(ET.parse(sys.argv[1]).iter("testcase"))
+            assert len(cases) == 1, "Expected a single baseline regression case"
+            case = cases[0]
+            assert "testLiveListSelectionBackgroundTracksAccentAndFallsBack" in case.get("name", "")
+            assert case.find("failure") is not None and case.find("error") is None
+            print("Regression verified: the named test fails on unpatched ColorPalette and passed on the candidate.")' "$report"
+      - run:
+          name: "Compile the Loom tool and prepare Share extension before native build"
+          no_output_timeout: 20m
+          command: |
+            export CM_BUILD_DIR="$PWD"
+            export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+            set -euo pipefail
+            bash scripts/prepare-share-loom.sh
+      - run:
+          name: "Build native libraries"
+          no_output_timeout: 20m
+          command: |
+            export CM_BUILD_DIR="$PWD"
+            export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+            set -euo pipefail
+            export DEVELOPER_DIR="$(xcode-select -p)"
+            export BUILD_TIMING_LOG="$CM_BUILD_DIR/native-timing.tsv"
+            bash scripts/configure_frameworks.sh 2>&1 | tee "$CM_BUILD_DIR/native.log"
+            # SwiftPM's nested package expects the same RingBuffer source as the workspace.
+            ring=submodules/telegram-ios/submodules/RingBuffer
+            if [[ -d "$ring" && ! -L "$ring" ]]; then mv "$ring" "$CM_BUILD_DIR/.ringbuffer-original"; fi
+            [[ -e "$ring" || -L "$ring" ]] || ln -s ../../../packages/RingBuffer "$ring"
+      - run:
+          name: "Build unsigned Telegram Debug and typecheck"
+          no_output_timeout: 20m
+          command: |
+            export CM_BUILD_DIR="$PWD"
+            export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+            set -euo pipefail
+            DD="$CM_BUILD_DIR/.build/Debug"
+            bash scripts/xcodebuild-debug.sh -destination 'platform=macOS,arch=arm64' -derivedDataPath "$DD" -skipMacroValidation CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build 2>&1 | tee "$CM_BUILD_DIR/debug.log"
+            tools/tgcheck --changed --base "$LOOM_BASE" --dd "$DD/Build" 2>&1 | tee "$CM_BUILD_DIR/tgcheck.log"
+workflows:
+  cp44-debug:
+    jobs:
+      - verify-cp44:
+          filters:
+            branches:
+              only: ci-cp44-loom-circleci
+            tags:
+              ignore: /.*/
