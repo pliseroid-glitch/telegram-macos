@@ -1,0 +1,120 @@
+version: 2.1
+jobs:
+  verify-sized-layer:
+    macos:
+      xcode: '27.1'
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: Verify native hosting and sizing behavior on the exact candidate
+          no_output_timeout: 15m
+          command: |
+            set -euo pipefail
+            test "$(git rev-parse HEAD^)" = a00c498830087cf7e9df2c0ee5efbbe8c222618f
+            test "$(git --no-pager diff --name-only HEAD^ HEAD)" = .circleci/config.yml
+            git --no-pager diff --check ec7a937c40a1cdd255c5b6323be0cf42c3d3b346 a00c498830087cf7e9df2c0ee5efbbe8c222618f
+            git --no-pager diff --numstat ec7a937c40a1cdd255c5b6323be0cf42c3d3b346 a00c498830087cf7e9df2c0ee5efbbe8c222618f | awk '{d += $1-$2; n++} END {print "Net Swift lines:", d; exit !(n == 3 && d <= 0)}'
+            git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom
+            test "$(git -C packages/Loom rev-parse HEAD)" = 73c76bae8c8831ad5041e99dfe990603f31fbef8
+            xcodebuild -version
+            sw_vers
+            d="$PWD/packages/.sized-host-check"
+            p="$PWD/packages/LoomAppKit/Sources/LoomAppKit"
+            out="$PWD/.build/sized-test"
+            mkdir -p "$d/Sources/SizedHost" "$d/Tests/SizedHostTests" "$out"
+            cp "$p/LoomSizedLayer.swift" "$d/Sources/SizedHost/"
+            cmp "$p/LoomSizedLayer.swift" "$d/Sources/SizedHost/LoomSizedLayer.swift"
+            {
+              printf '%s\n' 'import AppKit' 'import LoomCore' 'import LoomUI' 'enum LoomLayerMount {'
+              grep -F 'static func hasChildren(_ layer: LoomHostLayer)' "$p/LoomLayerMount.swift"
+              printf '%s\n' '}'
+            } > "$d/Sources/SizedHost/NativeMountAdapter.swift"
+            test "$(grep -c 'static func hasChildren' "$d/Sources/SizedHost/NativeMountAdapter.swift")" -eq 1
+            cat > "$d/Package.swift" \<<'SWIFT'
+            // swift-tools-version: 5.9
+            import PackageDescription
+            let package = Package(name: "SizedHost", platforms: [.macOS(.v13)], dependencies: [
+                .package(name: "Loom", path: "../Loom")
+            ], targets: [
+                .target(name: "SizedHost", dependencies: [.product(name: "LoomCore", package: "Loom"), .product(name: "LoomUI", package: "Loom")]),
+                .testTarget(name: "SizedHostTests", dependencies: ["SizedHost", .product(name: "LoomUI", package: "Loom")])
+            ])
+            SWIFT
+            cat > "$d/Tests/SizedHostTests/SizedHostTests.swift" \<<'SWIFT'
+            import QuartzCore
+            import XCTest
+            import LoomUI
+            @testable import SizedHost
+
+            final class SizedHostTests: XCTestCase {
+                func testFirstPositiveSizeAttachesOneChildAndDoesNotRebuildOnResize() throws {
+                    var requested: [CGSize] = []
+                    let child = CALayer()
+                    let host = LoomSizedLayer.Content { size in requested.append(size); return child }.hosted()
+                    let parent = try XCTUnwrap(host.nativeContent.appKitLayer)
+                    let size = CGSize(width: 80, height: 45)
+                    host.updateSize(.zero)
+                    host.updateSize(CGSize(width: -1, height: 45))
+                    XCTAssertTrue(requested.isEmpty)
+                    XCTAssertTrue(parent.sublayers?.isEmpty ?? true)
+                    host.updateSize(size)
+                    XCTAssertEqual(requested, [size])
+                    XCTAssertTrue(parent.sublayers?.first === child)
+                    XCTAssertEqual(child.frame, CGRect(origin: .zero, size: size))
+                    let larger = CGSize(width: 125, height: 75)
+                    host.updateSize(larger)
+                    XCTAssertEqual(requested, [size])
+                    XCTAssertEqual(parent.bounds, CGRect(origin: .zero, size: larger))
+                    XCTAssertEqual(child.frame, CGRect(origin: .zero, size: size))
+                }
+
+                func testAChildRemovedWhileRetainedIsRecreatedOnNextResize() throws {
+                    var calls = 0
+                    let host = LoomSizedLayer(content: { _ in calls += 1; return CALayer() })
+                    let parent = try XCTUnwrap(host.nativeContent.appKitLayer)
+                    host.updateSize(CGSize(width: 10, height: 10))
+                    let oldChild = try XCTUnwrap(parent.sublayers?.first)
+                    oldChild.removeFromSuperlayer()
+                    host.updateSize(CGSize(width: 20, height: 20))
+                    XCTAssertEqual(calls, 2)
+                    XCTAssertEqual(parent.sublayers?.count, 1)
+                    XCTAssertFalse(parent.sublayers?.first === oldChild)
+                }
+
+                func testExplicitHostPreservesBoundsOriginUntilSizeChangesAndRejectsNonFinite() {
+                    let layer = CALayer()
+                    let size = CGSize(width: 12, height: 10)
+                    layer.bounds = CGRect(origin: CGPoint(x: 3, y: 7), size: size)
+                    var sizes: [CGSize] = []
+                    let host = LoomSizedLayer(layer: layer) { sizes.append($0) }
+                    XCTAssertTrue(host.nativeContent === layer)
+                    host.updateSize(size)
+                    host.updateSize(CGSize(width: CGFloat.infinity, height: 10))
+                    host.updateSize(CGSize(width: 12, height: CGFloat.nan))
+                    XCTAssertEqual(layer.bounds.origin, CGPoint(x: 3, y: 7))
+                    XCTAssertEqual(sizes, [size])
+                    let next = CGSize(width: 20, height: 16)
+                    host.updateSize(next)
+                    XCTAssertEqual(layer.bounds, CGRect(origin: .zero, size: next))
+                    XCTAssertEqual(sizes, [size, next])
+                }
+            }
+            SWIFT
+            swift test --package-path "$d" --jobs 6 --filter SizedHostTests 2>&1 | tee "$out/swift-test.log"
+            grep -q 'testFirstPositiveSizeAttachesOneChildAndDoesNotRebuildOnResize.*passed' "$out/swift-test.log"
+            grep -q 'testAChildRemovedWhileRetainedIsRecreatedOnNextResize.*passed' "$out/swift-test.log"
+            grep -q 'testExplicitHostPreservesBoundsOriginUntilSizeChangesAndRejectsNonFinite.*passed' "$out/swift-test.log"
+            grep -q 'Executed 3 tests, with 0 failures' "$out/swift-test.log"
+            python3 -B tools/lint-portable --ci
+            python3 -B tools/lint-platform --ci
+            python3 -B tools/lint-native-ui --ci --base ec7a937c40a1cdd255c5b6323be0cf42c3d3b346
+      - store_artifacts:
+          path: .build/sized-test
+workflows:
+  verify-sized-layer:
+    jobs:
+      - verify-sized-layer:
+          filters:
+            branches:
+              only: ci-1542-sized-layer-portable
