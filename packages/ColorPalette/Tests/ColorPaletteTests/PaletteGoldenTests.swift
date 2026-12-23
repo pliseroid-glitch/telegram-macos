@@ -237,6 +237,19 @@ final class PaletteGoldenTests: XCTestCase {
     }
     override func tearDown() { Platform.install(installed) }
 
+    func testLiveListSelectionBackgroundTracksAccentAndFallsBack() {
+        guard #available(macOS 10.14, *) else { return }
+        let palette = systemPalette
+        let first = Self.describe(palette.listSelectionBackground)
+        XCTAssertEqual(first, Self.describe(palette.accentSelect))
+        platform.accentColor = (1, 0.85, 0.3, 0.75)
+        let second = Self.describe(palette.listSelectionBackground)
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(second, Self.describe(palette.accentSelect))
+        platform.accentColor = nil
+        XCTAssertEqual(Self.describe(palette.listSelectionBackground), Self.describe(PaletteFile.builtin("system").listSelectionBackground))
+    }
+
     func testTheLiveSystemPaletteFollowsTheSystemColors() {
         guard #available(macOS 10.14, *) else { return }
         let first = paletteGoldenKeys.map { Self.describe(systemPalette[keyPath: $0.path]) }
