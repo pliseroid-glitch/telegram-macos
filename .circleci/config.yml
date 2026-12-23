@@ -1,0 +1,53 @@
+version: 2.1
+executors:
+  swift-mac:
+    macos:
+      xcode: '27.1'
+    resource_class: m4pro.medium
+commands:
+  verify-source:
+    steps:
+      - checkout
+      - run:
+          name: Verify the exact candidate and Swift syntax
+          command: |
+            set -euo pipefail
+            test "$(git rev-parse HEAD^)" = 7d47d1a87c84ddab8a0df5d5522005fb3e628701
+            test "$(git --no-pager diff --name-only HEAD^ HEAD)" = .circleci/config.yml
+            git --no-pager diff --check 0ae4f4893999536b7748efb566f700c1bc09ea5c 7d47d1a87c84ddab8a0df5d5522005fb3e628701
+            xcodebuild -version
+            git --no-pager diff --name-only 0ae4f4893999536b7748efb566f700c1bc09ea5c 7d47d1a87c84ddab8a0df5d5522005fb3e628701 -- '*.swift' | while IFS= read -r file; do
+              swiftc -frontend -parse "$file"
+            done
+jobs:
+  widget-surface:
+    executor: swift-mac
+    steps:
+      - verify-source
+      - run:
+          name: Run real surface admission and independent FourCC XCTest
+          command: |
+            set -euo pipefail
+            git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --recursive --depth 1 -- packages/Loom third-party/widget-sandbox third-party/twidget submodules/nova
+            curl --proto '=https' --tlsv1.2 -fsSLo /tmp/portable-rustup-init.sh https://sh.rustup.rs
+            sh /tmp/portable-rustup-init.sh -y --no-modify-path --profile minimal --default-toolchain 1.99.1
+            export PATH="$HOME/.cargo/bin:$PATH"
+            rustup target add --toolchain 1.99.1 aarch64-apple-darwin x86_64-apple-darwin
+            cargo --version
+            mkdir -p "$HOME/.local/portable-1542"
+            sh third-party/twidget/litehtml/html5/build-xcframework.sh "$HOME/.local/portable-1542/litehtml"
+            bash core-xprojects/nova-engine/nova-engine/build.sh "$PWD/submodules/nova" "$HOME/.local/portable-1542/nova" "$PWD/third-party/widget-sandbox/packages/nova-engine"
+            mkdir -p .build/portable-1542
+            swift test --package-path packages/WidgetRenderXPC --jobs 6 --filter 'RemoteWidgetDestructionTests|SurfaceAdmissionTests|WidgetFrameGeometryTests' 2>&1 | tee .build/portable-1542/widget.log
+            grep -q 'testDestroyReleasesShownSurfaceAndClearsContentWithoutAnimation.*passed' .build/portable-1542/widget.log
+            grep -q 'testNormalAlignedSurfaceIsAccepted.*passed' .build/portable-1542/widget.log
+            grep -q 'testBGRAPixelFormatMatchesFourCC.*passed' .build/portable-1542/widget.log
+      - store_artifacts:
+          path: .build/portable-1542
+workflows:
+  verify-portable-test-imports:
+    jobs:
+      - widget-surface:
+          filters:
+            branches:
+              only: ci-1542-assistant-widget-tests-7d47d1a
