@@ -1,0 +1,176 @@
+version: 2.1
+jobs:
+  verify-shortcuts:
+    macos:
+      xcode: '27.1'
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: Exercise real native shortcut behavior and portable bindings
+          no_output_timeout: 15m
+          command: |
+            set -euo pipefail
+            export BASE=fa5951639329189201f70c986d9f0866b8564a0c CANDIDATE=15eca074e6dfaa7f42cbe30469102d895d59490d
+            test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+            test "$(git --no-pager diff --name-only HEAD^ HEAD)" = .circleci/config.yml
+            git --no-pager diff --check "$BASE" "$CANDIDATE"
+            git --no-pager diff --numstat "$BASE" "$CANDIDATE" -- '*.swift' | awk '{n++; sum += $1-$2} END { print "Net Swift lines:", sum; exit !(n && sum < 0) }'
+            git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom tools/agent-harness
+            d="$PWD/.build/shortcut-verification"
+            mkdir -p "$d"
+            cat > "$d/harness.py" \<<'SHORTCUT_HARNESS'
+            #!/usr/bin/env python3
+            """Prepare and run genuine shortcut sources with native AppKit (outside the checkout).
+            Usage: python3 macos-shortcuts.py REPO NEW_SCRATCH [--prepare-only]
+            For macOS, invokes swift test and a mutation control. Does not initialize the private iOS pin.
+            """
+            import argparse, os, re, shutil, subprocess as sp, sys
+            from pathlib import Path
+            
+            p=argparse.ArgumentParser(description=__doc__);p.add_argument('repo',type=Path);p.add_argument('scratch',type=Path);p.add_argument('--prepare-only',action='store_true'); a=p.parse_args(); repo=a.repo.resolve(); dst=a.scratch.resolve(); dst.mkdir(parents=True,exist_ok=False)
+            
+            def write(path,content):
+                out=dst/path; out.parent.mkdir(parents=True,exist_ok=True); out.write_text(content)
+            
+            def block(source,decl):
+                # Native extensions and test methods are lifted verbatim, ending at their own closing indentation.
+                m=re.search(r'^([ ]*)'+re.escape(decl)+r'(?=[\s({<])[^\n]*',source,re.M)
+                if not m: raise ValueError('missing declaration: '+decl)
+                end=re.search(r'^'+m[1]+r'\}$',source[m.end():],re.M)
+                if not end: raise ValueError('unterminated declaration: '+decl)
+                return source[m.start():m.end()+end.end()]+'\n'
+            
+            root=repo/'packages/LoomAppKit/Sources/LoomAppKit'; compact=(root/'Shortcuts.swift').is_file()
+            uses=[('public extension Shortcuts','MenuPanelWindow.swift'),('public extension NSMenuItem','MenuPanelWindow.swift')]
+            if compact: uses.append(('public extension KeyboardShortcut','Shortcuts.swift'))
+            bridge='import AppKit\nimport PlatformServices\n@_exported import InAppSettings\n\n'+'\n'.join(block((root/('Shortcuts.swift' if compact else fn)).read_text(),decl) for decl,fn in uses)
+            write('Sources/LoomAppKit/ShortcutBridge.swift',bridge)
+            write('Sources/InAppSettings/Shortcuts.swift',(repo/'packages/InAppSettings/Sources/InAppSettings/Shortcuts.swift').read_text());write('Sources/Strings/KeyboardKey.swift',(repo/'packages/Strings/Sources/Strings/KeyboardKey.swift').read_text())
+            # Full genuine PlatformServices package; KeyboardKey is the only Strings source the subject uses.
+            import json
+            plat=json.dumps(str(repo/'packages/PlatformServices'))
+            write('Package.swift','''// swift-tools-version:5.9
+            import PackageDescription
+            let package = Package(name:"ShortcutParity",platforms:[.macOS(.v12)],dependencies:[.package(name:"SSignalKit",path:"ios/submodules/SSignalKit"),.package(name:"PlatformServices",path:PLAT)],targets:[
+            .target(name:"Strings"),
+            .target(name:"InAppSettings",dependencies:["Strings",.product(name:"SwiftSignalKit",package:"SSignalKit"),.product(name:"PlatformServices",package:"PlatformServices")]),
+            .target(name:"LoomAppKit",dependencies:["InAppSettings",.product(name:"PlatformServices",package:"PlatformServices")]),
+            .testTarget(name:"ShortcutTests",dependencies:["Strings","LoomAppKit","InAppSettings",.product(name:"PlatformServices",package:"PlatformServices")])
+            ])\n'''.replace('PLAT',plat))
+            src=(repo/'packages/LoomAppKit/Tests/LoomAppKitTests/ShortcutsTests.swift').read_text(); names=['private func catalog','private func registry','private func memoryStore','func testShortcutTextRoundTrip','func testCatalogDecodesFromPlainRecord','func testDefaultsComeFromTheCatalog','func testOverrideReplacesTheDefault','func testClearAndReset','func testSanitizingRefusesInvalidBindings','func testConflictsResolveToEveryHolderAndSwapMovesThem','func testCustomShortcutsBindCommands','func testPersistence','func testCatalogLoadsLazily','func testMainMenuFollowsBindings','func testRuntimeCommands']
+            # Standalone XCTest body exercises the public NSMenu entry point, not copied lookup logic.
+            extra='''    func testDuplicateMenuCommandAndFirstRepresentableBinding() {
+                    let selector = NSSelectorFromString("sharedItem:")
+                    let key = KeyboardShortcut(.B, .command)
+                    let action = ShortcutAction(id: "first", section: "", title: "", scope: "", editable: true,
+                                                defaults: [KeyboardShortcut(.Keypad1, .command), key], menu: "sharedItem:")
+                    let registry = Shortcuts()
+                    registry.setCatalog(ShortcutCatalog(actions: [action]))
+                    let menu = NSMenu()
+                    let nested = NSMenu(), deep = NSMenu()
+                    menu.addItem(withTitle: "Level 1", action: nil, keyEquivalent: "").submenu = nested
+                    nested.addItem(withTitle: "Level 2", action: nil, keyEquivalent: "").submenu = deep
+                    let item = deep.addItem(withTitle: "Sample", action: selector, keyEquivalent: "z")
+                    registry.applyMenuEquivalents(to: menu)
+                    XCTAssertEqual(item.keyEquivalent, "b")
+                    XCTAssertEqual(item.keyEquivalentModifierMask, .command)
+                    let second = ShortcutAction(id: "second", section: "", title: "", scope: "", editable: false,
+                                                defaults: [KeyboardShortcut(.V, .control)], menu: "sharedItem:")
+                    registry.setCatalog(ShortcutCatalog(actions: [action, second]))
+                    registry.applyMenuEquivalents(to: menu)
+                    XCTAssertEqual(item.keyEquivalent, "v")
+                    XCTAssertEqual(item.keyEquivalentModifierMask, .control)
+                    let token = registry.register(command: ShortcutCommand(id: "last", section: "", title: "", scope: "", menu: "sharedItem:"))
+                    defer { token.dispose() }
+                    registry.applyMenuEquivalents(to: menu)
+                    XCTAssertEqual(item.keyEquivalent, "")
+                    XCTAssertEqual(item.keyEquivalentModifierMask, [])
+                    registry.replaceSettings(ShortcutSettings(custom: ["last": "opt+C"]))
+                    registry.applyMenuEquivalents(to: menu)
+                    XCTAssertEqual(item.keyEquivalent, "c")
+                    XCTAssertEqual(item.keyEquivalentModifierMask, .option)
+                }
+            '''
+            write('Tests/ShortcutTests/ShortcutsTests.swift',src.split('final class ShortcutsTests:',1)[0]+'final class ShortcutsTests: XCTestCase {\n'+'\n'.join(block(src,n) for n in names)+'\n'+extra+'}\n')
+            portable_test = """import XCTest
+            import InAppSettings
+            import PlatformServices
+            import Strings
+            
+            final class PortableShortcutTests: XCTestCase {
+                func testMenuChoicesAndKeyInputNeedNoAppKit() {
+                    let event = DesktopInputEvent(typeMask: 0, kind: .keyDown, keyPress: KeyboardKey.A.rawValue,
+                                                  modifiers: [.meta, .shift], location: .zero)
+                    let expected = KeyboardShortcut(.A, [.command, .shift])
+                    XCTAssertEqual(KeyboardShortcut(event: event), expected)
+                    XCTAssertNil(KeyboardShortcut(event: DesktopInputEvent(typeMask: 0, location: .zero)))
+                    XCTAssertTrue(Set([expected]).contains(KeyboardShortcut(.A, [.shift, .command, .function])))
+                    XCTAssertFalse(Set([expected]).contains(KeyboardShortcut(.A, .option)))
+                    let action = ShortcutAction(id: "find", section: "", title: "", scope: "", editable: false, defaults: [expected], menu: "find:")
+                    let commands = Shortcuts()
+                    commands.setCatalog(ShortcutCatalog(actions: [action]))
+                    XCTAssertEqual(commands.menuCommands(keyedBy: { $0 })["find:"], "find")
+                    XCTAssertEqual(commands.menuShortcut(for: "find"), expected)
+                    XCTAssertEqual(commands.menuAction(for: "find"), "find:")
+                }
+            }
+            """
+            if not compact: write('Tests/ShortcutTests/PortableShortcutTests.swift', portable_test)
+            if a.prepare_only:
+                print('Prepared exact source slices only; no tests executed.');sys.exit(0)
+            if sys.platform!='darwin':sys.exit('macOS SDK is required to exercise the real NSMenu; use --prepare-only on Linux.')
+            # Exact public commit previously resolved from documented branch loom-macos-pin (tools/portable-client/README.md).
+            pin='9dc6a9106a16162e6935e90f8ee39864e4bfd2b1'; ios=dst/'ios'; ios.mkdir()
+            for args in (['init','-q'],['remote','add','origin','https://github.com/TelegramMessenger/Telegram-iOS.git'],['-c','protocol.version=2','fetch','--no-tags','--depth=1','--filter=blob:none','origin',pin],['sparse-checkout','init','--cone'],['sparse-checkout','set','submodules/SSignalKit'],['checkout','--detach','FETCH_HEAD']):
+                sp.run(['git','-C',str(ios),*args],check=True)
+            assert sp.check_output(['git','-C',str(ios),'rev-parse','HEAD'],text=True).strip()==pin
+            sp.run(['xcodebuild','-version'],check=True); sp.run(['swift','--version'],check=True)
+            def tests(name,fltr):
+                r=sp.run(['swift','test','--package-path',str(dst),'--filter',fltr],stdout=sp.PIPE,stderr=sp.STDOUT,text=True)
+                print(r.stdout,flush=True); (dst/(name+'.log')).write_text(r.stdout);return r
+            ok=tests('parity','ShortcutsTests'); count=len(names)-3+1
+            if ok.returncode or not re.search(r'Executed '+str(count)+r' tests?, with 0 failures',ok.stdout): sys.exit('positive run did not execute all '+str(count)+' XCTest cases')
+            if compact:
+                write('Tests/ShortcutTests/PortableShortcutTests.swift', portable_test)
+                old=tests('baseline-portability','PortableShortcutTests')
+                if not old.returncode or not re.search(r"(has no member|no member named) ['‘](menuShortcut|menuAction|menuCommands)",old.stdout): sys.exit('baseline did not reject portable API at intended boundary')
+                print('PASS: all %d native parity tests on unmodified baseline; new portable-client test correctly cannot compile against its missing API.'%count);sys.exit(0)
+            new=tests('portable-client','PortableShortcutTests')
+            if new.returncode or not re.search(r'Executed 1 test, with 0 failures',new.stdout): sys.exit('new portable client using only InAppSettings/PlatformServices did not pass')
+            # Check the test actually distinguishes a broken binding. Only this disposable harness source changes.
+            mut=bridge.replace('item.apply(shortcut: menuShortcut(for: command))','item.apply(shortcut: nil)');assert mut!=bridge
+            f=dst/'Sources/LoomAppKit/ShortcutBridge.swift';f.write_text(mut)
+            try:
+                bad=tests('negative-control','ShortcutsTests.testMainMenuFollowsBindings')
+            finally:
+                f.write_text(bridge)
+            if not bad.returncode or not re.search(r'Executed 1 test, with [1-9]\d* failures?',bad.stdout) or 'XCTAssertEqual failed' not in bad.stdout: sys.exit('negative control did not reach expected XCTest assertion failure')
+            print('PASS: %d real Mac XCTest cases including upstream testMainMenuFollowsBindings, plus 1 portable consumer test; intentional native binding mutation rejected.'%count)
+            SHORTCUT_HARNESS
+            for commit in "$BASE" "$CANDIDATE"; do
+              git -c advice.detachedHead=false checkout --detach "$commit"
+              echo "Testing $commit"
+              python3 -B tools/lint-platform --ci
+              python3 -B tools/lint-portable --ci
+              set +e
+              python3 -B tools/lint-deps --ci 2>&1 | tee "$d/deps-$commit.log"
+              result=${PIPESTATUS[0]}
+              set -e
+              printf "\nDependency lint exit: %s\n" "$result"
+              echo "$result" > "$d/deps-$commit.status"
+              python3 -u "$d/harness.py" "$PWD" "$d/xctest-$commit"
+            done
+            diff -u "$d/deps-$BASE.status" "$d/deps-$CANDIDATE.status"
+            grep -E "^ *\[(undeclared|unused|new_edge)\]" "$d/deps-$BASE.log" > "$d/base-findings" || [[ "$?" = 1 ]]
+            grep -E "^ *\[(undeclared|unused|new_edge)\]" "$d/deps-$CANDIDATE.log" > "$d/head-findings" || [[ "$?" = 1 ]]
+            diff -u "$d/base-findings" "$d/head-findings"
+      - store_artifacts:
+          path: .build/shortcut-verification
+workflows:
+  verify:
+    jobs:
+      - verify-shortcuts:
+          filters:
+            branches:
+              only: ci-1542-portable-shortcuts-v2
