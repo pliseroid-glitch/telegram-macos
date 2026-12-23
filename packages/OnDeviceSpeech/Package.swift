@@ -11,7 +11,7 @@ let package = Package(
         .package(name: "SharedCore", path: "../SharedCore"),
         .package(name: "ApiCredentials", path: "../ApiCredentials"),
         .package(name: "LiveCaptions", path: "../LiveCaptions"),
-        .package(name: "DocumentXPC", path: "../DocumentXPC"), .package(name: "LoomAppKit", path: "../LoomAppKit"),
+        .package(name: "DocumentXPC", path: "../DocumentXPC"),
         .package(name: "PlatformServices", path: "../PlatformServices"),
     ],
     targets: [
@@ -33,7 +33,7 @@ let package = Package(
                 "OnDeviceSpeech",
                 .product(name: "DocumentXPC", package: "DocumentXPC"),
                 .product(name: "DocumentServer", package: "DocumentXPC"),
-                .product(name: "SharedCore", package: "SharedCore"), .product(name: "LoomAppKit", package: "LoomAppKit"),
+                .product(name: "SharedCore", package: "SharedCore"),
             ],
             path: "Tests/OnDeviceSpeechTests"),
     ]

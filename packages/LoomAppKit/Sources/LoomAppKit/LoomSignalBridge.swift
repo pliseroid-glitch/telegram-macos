@@ -1,6 +1,10 @@
 import AppKit
 @_exported import LoomCore
 @_exported import LoomUI
+@_exported import protocol LoomTelegram.HostedPage
+@_exported import protocol LoomTelegram.LoomControllerAttachmentKey
+@_exported import protocol LoomTelegram.LoomPageFocusing
+@_exported import protocol LoomTelegram.PageStripSource
 @_exported import PlatformLoom
 @_exported import PlatformMac
 @_exported import PlatformServices
@@ -25,10 +29,6 @@ public enum LoomNativeSlots {
 
 extension HandlerPriority: ValueComparable {
     public func isValueLess(than rhs: HandlerPriority) -> Bool { rawValue < rhs.rawValue }
-}
-
-public protocol LoomControllerAttachmentKey {
-    associatedtype Value: AnyObject
 }
 
 private final class ControllerSignalBox {
@@ -83,20 +83,6 @@ public extension LoomView {
 public extension LoomSections {
     @_disfavoredOverload func handleScrollEvent(_ event: PlatformInputEvent) -> Bool { (event as? LoomInputEvent).map { handleScrollEvent($0) } == true }
 }
-public protocol HostedPage: AnyObject {
-    var pageHost: LoomHost { get }
-}
-
-public protocol PageStripSource: AnyObject {
-    func pageIdentifier(for object: Any) -> String
-    func pageFrame(for object: Any) -> CGRect
-    func makePage(for identifier: String) -> HostedPage
-    func prepare(_ page: HostedPage, for object: Any)
-    func pageTransitionBegan()
-    func pageSelectionChanged(to index: Int)
-    func pageTransitionEnded()
-}
-
 public final class HostedPageStrip: NSPageController, NSPageControllerDelegate {
     private weak var source: PageStripSource?
     private let cache = NSCache<NSString, NSViewController>()
@@ -153,7 +139,6 @@ public final class HostedPageStrip: NSPageController, NSPageControllerDelegate {
     #endif
 }
 
-public protocol LoomPageFocusing: AnyObject { func firstResponder() -> LoomFocusTarget? }
 public extension LoomController {
     subscript<Key: LoomControllerAttachmentKey>(attachment key: Key.Type) -> Key.Value? {
         get {
