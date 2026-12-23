@@ -47,8 +47,8 @@ jobs:
             grep -q 'testCancellingQueuedWorkReleasesTheImageBeforeTheWorkerRuns.*passed' "$out/swift-test.log"
             grep -q 'testCancellingStartedWorkDoesNotReplaceTheClaimedImage.*passed' "$out/swift-test.log"
       - run:
-          name: Compare exact base and head on three GPUI arena duels
-          no_output_timeout: 30m
+          name: Diagnose one real GPUI scenario on base and candidate
+          no_output_timeout: 12m
           command: |
             set -euo pipefail
             out="$HOME/loom630-validation"
@@ -58,23 +58,45 @@ jobs:
             unset LOOM_GPUI_BUNDLE LOOM_DESKTOP
             base="$HOME/loom630-a"
             head="$HOME/loom630-b"
-            printf '%s' 'aW1wb3J0IGpzb24KaW1wb3J0IHN5cwpmcm9tIHBhdGhsaWIgaW1wb3J0IFBhdGgKCnJvb3QgPSBQYXRoKHN5cy5hcmd2WzFdKQpiZW5jaGVzID0gc2V0KHN5cy5hcmd2WzI6XSkKcmVwb3J0cyA9IFtqc29uLmxvYWRzKChyb290IC8gZiJkdWVsLXtpfS5qc29uIikucmVhZF90ZXh0KCkpIGZvciBpIGluIHJhbmdlKDEsIDQpXQpzYW1lID0geyhyWyJwbGF0Zm9ybSJdLCByWyJiYXNlIl0sIHJbImhlYWQiXSwgclsibWFjaGluZSJdWyJtb2RlbCJdKSBmb3IgciBpbiByZXBvcnRzfQpiYWQgPSBsZW4oc2FtZSkgIT0gMSBvciBhbnkoclsicGxhdGZvcm0iXSAhPSAibWFjb3MtZ3B1aSIgZm9yIHIgaW4gcmVwb3J0cykKZ2FpbnMgPSB7fQpmb3IgaSwgcmVwb3J0IGluIGVudW1lcmF0ZShyZXBvcnRzLCAxKToKICAgIHBpY3R1cmVzID0gcmVwb3J0LmdldCgicGljdHVyZXMiKSBvciB7fQogICAgcHJvYmxlbXMgPSBib29sKHJlcG9ydFsiZ2F0ZXMiXSBvciByZXBvcnRbIndvcnNlIl0gb3Igbm90IHBpY3R1cmVzLmdldCgiY29tcGFyZWQiKSBvciBwaWN0dXJlcy5nZXQoImNoYW5nZWQiKSBvciBwaWN0dXJlcy5nZXQoIm1pc3NpbmciKSkKICAgIGJ1c3kgPSBhbnkoci5nZXQoInJlc3VsdCIpID09ICJidXN5IiBmb3IgciBpbiByZXBvcnRbInJvd3MiXSBpZiBub3Qgci5nZXQoIm90aGVyIikpCiAgICBiYWQgPSBiYWQgb3IgcHJvYmxlbXMgb3IgYnVzeQogICAgcHJpbnQoZiJEdWVsIHtpfTogcGljdHVyZXM9e3BpY3R1cmVzLmdldCgnY29tcGFyZWQnLCAwKX0sIHJlZ3Jlc3Npb25zPXtsZW4ocmVwb3J0Wyd3b3JzZSddKX0sIGdhdGVzPXtsZW4ocmVwb3J0WydnYXRlcyddKX0sIGJ1c3k9e2J1c3l9IikKICAgIHJ1biA9IHt9CiAgICBmb3Igcm93IGluIHJlcG9ydFsicm93cyJdOgogICAgICAgIGJlbmNoLCB0cmFjayA9IHJvd1siYmVuY2giXSwgcm93WyJ0cmFjayJdCiAgICAgICAgaWYgYmVuY2ggbm90IGluIGJlbmNoZXMgb3IgdHJhY2sgbm90IGluIHsibWVtb3J5IiwgInNldHRsZWQtbWVtb3J5In0gb3Igcm93LmdldCgib3RoZXIiKToKICAgICAgICAgICAgY29udGludWUKICAgICAgICBiZWZvcmUsIGFmdGVyID0gcm93WyJiZWZvcmUiXSwgcm93WyJhZnRlciJdCiAgICAgICAgZGVjbGluZSA9IDEgLSBhZnRlclsibWVkaWFuIl0gLyBiZWZvcmVbIm1lZGlhbiJdIGlmIGJlZm9yZVsibWVkaWFuIl0gZWxzZSAwCiAgICAgICAgaWYgcm93WyJyZXN1bHQiXSA9PSAid2luIiBhbmQgZGVjbGluZSA+PSBtYXgoLjAzLCByb3cuZ2V0KCJub2lzZSIsIDApKSBhbmQgYWZ0ZXJbInA5NSJdIDw9IGJlZm9yZVsicDk1Il06CiAgICAgICAgICAgIHJ1bltiZW5jaCwgdHJhY2tdID0gZGVjbGluZQogICAgICAgIHByaW50KGYiICB7YmVuY2h9L3t0cmFja306IHtiZWZvcmVbJ21lZGlhbiddOi4zZ30gLT4ge2FmdGVyWydtZWRpYW4nXTouM2d9IE1CICh7ZGVjbGluZTorLjElfSBzYXZpbmcpLCBwOTUge2JlZm9yZVsncDk1J106LjNnfSAtPiB7YWZ0ZXJbJ3A5NSddOi4zZ30iKQogICAgZm9yIGtleSwgdmFsdWUgaW4gcnVuLml0ZW1zKCk6CiAgICAgICAgZ2FpbnMuc2V0ZGVmYXVsdChrZXksIFtdKS5hcHBlbmQodmFsdWUpCnJlcGVhdGFibGUgPSB7a2V5OiBtaW4odmFsdWVzKSBmb3Iga2V5LCB2YWx1ZXMgaW4gZ2FpbnMuaXRlbXMoKSBpZiBsZW4odmFsdWVzKSA9PSAzfQpwcmludChmIlJlcGVhdGFibGUgbG9jYWwgbWVtb3J5IGltcHJvdmVtZW50czoge3JlcGVhdGFibGV9IikKcHJpbnQoIk5vdCBhbiBvZmZpY2lhbCBhcmVuYSBkZWNpc2lvbjsgb25seSByZWZlcmVuY2UgbWFjaGluZSByZWNvcmRzIGNvdW50LiIpCnN5cy5leGl0KDEgaWYgYmFkIG9yIG5vdCByZXBlYXRhYmxlIGVsc2UgMCkK' | base64 -D > "$out/verdict.py"
             (cd "$base" && bash Devkit/gpui/build.sh) 2>&1 | tee "$out/base-gpui-build.log"
-            (
-              while sleep 55; do printf 'Benchmark phase still running: %s\n' "$(date -u +%FT%TZ)"; done
-            ) &
-            progress_pid=$!
-            trap 'kill "$progress_pid" 2>/dev/null || true' EXIT
-            echo "Building LoomLayoutBench Release for exact base"
-            (cd "$base" && LOOM_BENCH=1 swift build -c release --jobs 6 --scratch-path .build/bench --product LoomLayoutBench) 2>&1 | tee "$out/arena-release-base.log"
-            echo "Building LoomLayoutBench Release for exact candidate"
-            (cd "$head" && LOOM_BENCH=1 swift build -c release --jobs 6 --scratch-path .build/bench --product LoomLayoutBench) 2>&1 | tee "$out/arena-release-head.log"
-            benches=(media-viewer-morph everything-window media-grid-zoom)
-            for run in 1 2 3; do
-              echo "Starting comparison $run of 3"
-              (cd "$head" && python3 "$base/tools/arena/arena" duel --quiet --base "$base" --head "$head" --backend gpui --runs 3 --json "$out/duel-$run.json" --keep "$out/evidence-$run" "${benches[@]}") | tee "$out/duel-$run.md"
+            for side in base head; do
+              root="$base"; if [ "$side" = head ]; then root="$head"; fi
+              echo "Building Release: $side"
+              (cd "$root" && LOOM_BENCH=1 swift build -c release --jobs 6 --scratch-path .build/bench --product LoomLayoutBench) 2>&1 | tee "$out/release-$side.log"
             done
-            python3 "$out/verdict.py" "$out" "${benches[@]}" | tee "$out/verdict.log"
+            python3 -u - "$base" "$head" "$out" \<<'PYCODE'
+            import os, pathlib, signal, subprocess, sys, time
+            base, head, out = map(pathlib.Path, sys.argv[1:])
+            ok = True
+            for label, root in (("base", base), ("head", head)):
+                binary = root / ".build/bench/release/LoomLayoutBench"
+                bundle = root / "Devkit/gpui/target/LoomGPUI.bundle"
+                report = out / (label + ".json")
+                env = dict(os.environ, LOOM_BACKEND="gpui", LOOM_GPUI_BUNDLE=str(bundle))
+                assert binary.is_file() and bundle.is_dir(), (binary, bundle)
+                print(f"START {label} media-viewer-morph: 1 run, 150s deadline", flush=True)
+                t = time.monotonic()
+                with (out / (label + ".log")).open("w") as log:
+                    proc = subprocess.Popen([str(binary), "--backend", "gpui", "--scenario", "media-viewer-morph", "--runs", "1", "--json", str(report)], cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                    try:
+                        code = proc.wait(timeout=150)
+                    except subprocess.TimeoutExpired:
+                        print(f"TIMEOUT {label}: process {proc.pid}", flush=True)
+                        try:
+                            subprocess.run(["/usr/bin/sample", str(proc.pid), "2", "1", "-file", str(out / (label + "-sample.txt"))], timeout=10)
+                        except (OSError, subprocess.TimeoutExpired) as exc:
+                            print(f"sample unavailable: {exc}")
+                        try:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        proc.wait(timeout=10)
+                        code = 124
+                print((out / (label + ".log")).read_text(errors="replace")[-12000:], flush=True)
+                print(f"END {label}: exit={code}, elapsed={time.monotonic()-t:.1f}s, report={report.is_file()}", flush=True)
+                ok = ok and code == 0 and report.is_file()
+            sys.exit(0 if ok else 1)
+            PYCODE
       - store_artifacts:
           path: /Users/distiller/loom630-validation
 workflows:
@@ -83,4 +105,4 @@ workflows:
       - gpui-validation:
           filters:
             branches:
-              only: ci-loom630-queued-images-0e0bff0-v2
+              only: ci-loom630-single-scenario-diagnostic
