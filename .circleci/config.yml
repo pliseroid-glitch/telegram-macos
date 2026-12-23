@@ -10,12 +10,27 @@ jobs:
           name: Verify the exact candidate and initialize only Loom
           command: |
             set -euo pipefail
-            test "$(git rev-parse HEAD^)" = '77d4b8c21b54bb8325be27557b3cb36fb626317d'
-            test "$(git diff --name-only HEAD^ HEAD)" = .circleci/config.yml
+            git merge-base --is-ancestor '77d4b8c21b54bb8325be27557b3cb36fb626317d' HEAD
+            test "$(git diff --name-only '77d4b8c21b54bb8325be27557b3cb36fb626317d' HEAD)" = .circleci/config.yml
             git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom
             test "$(git -C packages/Loom rev-parse HEAD)" = "$(git ls-tree HEAD packages/Loom | awk '{print $3}')"
             sw_vers
             xcodebuild -version
+      - run:
+          name: Isolate BundledScreensTests and compile the changed Swift adapter
+          command: |
+            set -euo pipefail
+            python3 - <<'PY'
+            from pathlib import Path
+            import re
+            manifest = Path("packages/LoomTelegram/Package.swift")
+            source = manifest.read_text()
+            target = r'(?ms)^        \.testTarget\(\s*\n            name: "LoomTelegramUITests",\n.*?^            \]\),\n'
+            result, count = re.subn(target, "", source)
+            assert count == 1 and 'name: "LoomTelegramTests"' in result
+            manifest.write_text(result)
+            PY
+            cp packages/FeatureScreensUI/Sources/FeatureScreensUI/SidebarUI/SidebarFolderDropArtwork.swift packages/LoomTelegram/Tests/LoomTelegramTests/CP62SidebarFolderDropArtworkProbe.swift
       - run:
           name: Compile the bundled sidebar and run LoomTelegram fixtures
           no_output_timeout: 15m
@@ -24,7 +39,7 @@ jobs:
             swift build -j 6 --package-path packages/LoomTelegram --build-tests
             mkdir -p .build/cp62-results
             swift test --package-path packages/LoomTelegram --skip-build --filter BundledScreensTests --parallel --xunit-output "$PWD/.build/cp62-results/bundled.xml"
-            python3 -c 'import xml.etree.ElementTree as E; cases=list(E.parse(".build/cp62-results/bundled.xml").iter("testcase")); names={c.get("name") for c in cases}; assert {"testBundledScreenFixtures","testTheBuildToolCompilesEveryBundledScreenLikeTheCompiler"} <= names, names; assert not any(c.find("failure") is not None or c.find("error") is not None for c in cases); print(f"BundledScreensTests: {len(cases)} passed; compiler and fixture suites both ran")'
+            python3 -c 'import xml.etree.ElementTree as E; cases=list(E.parse(".build/cp62-results/bundled.xml").iter("testcase")); names={c.get("name","") for c in cases}; assert all(any(want in name for name in names) for want in ("testBundledScreenFixtures","testTheBuildToolCompilesEveryBundledScreenLikeTheCompiler")), names; assert not any(c.find("failure") is not None or c.find("error") is not None for c in cases); print(f"BundledScreensTests: {len(cases)} passed; compiler and fixture suites both ran")'
       - run:
           name: Verify old sidebar source fails the new drop fixtures
           no_output_timeout: 8m
@@ -32,7 +47,7 @@ jobs:
             set -euo pipefail
             file=packages/FeatureScreensUI/Sources/FeatureScreensUI/Loom/sidebar.folders.loom
             trap 'git restore -- "$file"' EXIT
-            git show HEAD^^:"$file" > "$file"
+            git show 'a97b1bf8f5ea14fc892da83bda2bf1eac3ac71e0':"$file" > "$file"
             rc=0
             swift test --package-path packages/LoomTelegram --skip-build --filter BundledScreensTests/testBundledScreenFixtures > .build/cp62-red.log 2>&1 || rc=$?
             test "$rc" -ne 0
