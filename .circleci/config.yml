@@ -7,19 +7,23 @@ jobs:
     environment:
       EXPECTED_SOURCE: "8dba223cd341bc1cb51217251c6c0ff678ba2bc4"
       LOOM_BASE: "60823e366dc56073183af4931fb4270ad3bb34b2"
+      GIT_PAGER: "cat"
+      PAGER: "cat"
+      GIT_TERMINAL_PROMPT: "0"
+      HOMEBREW_NO_ANALYTICS: "1"
       CMAKE_POLICY_VERSION_MINIMUM: "3.5"
       CARGO_PROFILE_RELEASE_STRIP: "false"
     steps:
       - checkout
       - run:
           name: "Verify exact CP44 and toolchain"
-          no_output_timeout: 20m
+          no_output_timeout: 2m
           command: |
             export CM_BUILD_DIR="$PWD"
             export PATH="$HOME/.cargo/bin:$PATH"
             set -euo pipefail
             git merge-base --is-ancestor "$EXPECTED_SOURCE" HEAD
-            [[ "$(git diff --name-only "$EXPECTED_SOURCE" HEAD)" == .circleci/config.yml ]]
+            [[ "$(git --no-pager diff --name-only "$EXPECTED_SOURCE" HEAD)" == .circleci/config.yml ]]
             git fetch --no-tags --depth=1 origin "$LOOM_BASE"
             git update-ref refs/remotes/origin/loom FETCH_HEAD
             [[ "$(git rev-parse origin/loom)" == "$LOOM_BASE" ]]
@@ -27,7 +31,7 @@ jobs:
             xcodebuild -version | tee "$CM_BUILD_DIR/xcode-version.txt"
             grep -Eq '^Xcode 26\.4\.1($|[[:space:]])' "$CM_BUILD_DIR/xcode-version.txt"
             sw_vers
-            git diff --stat origin/loom HEAD
+            git --no-pager diff --stat origin/loom HEAD
       - run:
           name: "Prepare sources and tools"
           no_output_timeout: 20m
@@ -56,6 +60,7 @@ jobs:
           command: |
             export CM_BUILD_DIR="$PWD"
             export PATH="$HOME/.cargo/bin:$PATH"
+            set -euo pipefail
             python3 -I -c 'import re, subprocess, sys
             names = ["lint-swift-size", "lint-deps", "lint-libraries", "lint-platform", "lint-skin-coverage", "lint-skin-branches", "lint-native-ui", "lint-screen-registrations"]
             GREW = re.compile(r"^(.*?) (?:grew from \d+ to|is new \()\s*(\d+) lines")
@@ -111,11 +116,12 @@ jobs:
           command: |
             export CM_BUILD_DIR="$PWD"
             export PATH="$HOME/.cargo/bin:$PATH"
+            set -euo pipefail
             python3 -I -c 'import os, subprocess, sys
             base = "../loom-base"
             def stale(folder):
                 subprocess.run(["python3", "-B", "tools/l10n", "gen"], cwd=folder, check=True)
-                text = subprocess.run(["git", "diff", "-U0", "--no-ext-diff", "--ignore-submodules=all"], cwd=folder, check=True, capture_output=True, text=True).stdout
+                text = subprocess.run(["git", "--no-pager", "diff", "-U0", "--no-ext-diff", "--ignore-submodules=all"], cwd=folder, check=True, capture_output=True, text=True).stdout
                 files, path = {}, None
                 for line in text.splitlines():
                     if line.startswith("diff --git "):
@@ -145,16 +151,17 @@ jobs:
             export PATH="$HOME/.cargo/bin:$PATH"
             set -euo pipefail
             swift build --package-path packages/ColorPalette --build-tests
-            swift test --package-path packages/ColorPalette --skip-build --parallel --xunit-output "$CM_BUILD_DIR/ColorPalette.xml"
+            mkdir -p "$CM_BUILD_DIR/.build/circleci-results"
+            swift test --package-path packages/ColorPalette --skip-build --parallel --xunit-output "$CM_BUILD_DIR/.build/circleci-results/ColorPalette.xml"
             python3 -I -c 'import os, pathlib, xml.etree.ElementTree as ET
-            cases = list(ET.parse(pathlib.Path(os.environ["CM_BUILD_DIR"], "ColorPalette.xml")).iter("testcase"))
+            cases = list(ET.parse(pathlib.Path(os.environ["CM_BUILD_DIR"], ".build", "circleci-results", "ColorPalette.xml")).iter("testcase"))
             assert cases, "No ColorPalette tests ran"
             new = [c for c in cases if "testStoredPalettesKeepTheirListSelectionBackground" in c.get("name", "")]
             assert new, "New list selection background regression test not in xUnit"
             assert not any(c.find("failure") is not None or c.find("error") is not None for c in cases)
             print(f"ColorPalette: {len(cases)} tests passed; covered {new[0].get('\''name'\'')}")'
       - store_test_results:
-          path: ColorPalette.xml
+          path: .build/circleci-results
       - run:
           name: "Compile the Loom tool and prepare Share extension before native build"
           no_output_timeout: 20m
