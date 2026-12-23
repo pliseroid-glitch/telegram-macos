@@ -86,6 +86,10 @@ final class LiveSystemPalette: ColorPalette {
         }
     }
 
+    override var listSelectionBackground: NSColor {
+        parent.isMonochrome ? super.listSelectionBackground : accentSelect
+    }
+
     override var bubbleBackground_outgoing: [NSColor] {
         return LiveSystemPalette.systemAccent.map { [$0.darker(amount: 0.2)] } ?? outgoing
     }

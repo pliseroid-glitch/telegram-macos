@@ -1,0 +1,113 @@
+# Debug steps adapted from Aerennel/telegram-macos at d9cdc5b2fb9d52df592db614d15e58edd2e69efb.
+name: CP44 full Debug on public baseline
+"on":
+  push:
+    branches: [ci-cp44-public-debug]
+permissions:
+  contents: read
+concurrency:
+  group: cp44-public-debug
+  cancel-in-progress: false
+env:
+  BASE_SHA: e75853025d5c58cdd32015eda8f0d1ccd1625baf
+  GIT_TERMINAL_PROMPT: "0"
+  GIT_HTTP_LOW_SPEED_LIMIT: "1"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+defaults:
+  run:
+    shell: bash
+jobs:
+  debug:
+    if: github.repository == 'pliseroid-glitch/telegram-macos' && github.event.repository.fork == true
+    runs-on: xcode-27
+    timeout-minutes: 350
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+      CARGO_PROFILE_RELEASE_STRIP: "false"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify source, toolchain and dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --name-only "$BASE_SHA" HEAD
+          test "$(git diff --name-only "$BASE_SHA" HEAD -- packages/ColorPalette | wc -l | tr -d ' ')" = 3
+          test -z "$(git diff --name-only "$BASE_SHA" HEAD -- .gitmodules packages/Loom submodules/telegram-ios)"
+          git show -s --format='%H %cI %s' HEAD
+          sw_vers; uname -m; df -h .
+          test "$(uname -m)" = arm64
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version | tee "$RUNNER_TEMP/xcode-version.txt"
+          grep -Fx 'Xcode 27.1' "$RUNNER_TEMP/xcode-version.txt"
+          xcrun swift --version; rustup --version; cargo --version
+          for n in 1 2 3 4; do
+            if git submodule update --init --recursive --depth 1 --jobs 6; then break; fi
+            if [ "$n" = 4 ]; then exit 1; fi
+            sleep "$((10*n))"
+          done
+          git submodule status --recursive > "$RUNNER_TEMP/loom-pins.txt"
+          while IFS= read -r line; do
+            case "$line" in
+              ' '*) continue ;;
+              '-d53ebc8b1931d9f1541e43d59650776e4b766248 submodules/nova/tests/test262')
+                test "$(git -C submodules/nova config --blob HEAD:.gitmodules --get submodule.tests/test262.update)" = none ;;
+              '-5ef1e5723be95296f36afb0386676fed0205869c third-party/widget-sandbox/packages/ios/Sources/CQuickJS/quickjs/test262')
+                test "$(git -C third-party/widget-sandbox/packages/ios/Sources/CQuickJS/quickjs config --blob HEAD:.gitmodules --get submodule.test262.update)" = none ;;
+              *) printf 'Unexpected submodule status: %s\n' "$line" >&2; exit 1 ;;
+            esac
+            printf 'Explicitly optional at pinned revision: %s\n' "$line"
+          done < "$RUNNER_TEMP/loom-pins.txt"
+          brew install cmake ninja meson nasm yasm openssl@3 zlib autoconf libtool automake pkg-config
+          if ! xcodebuild -showComponent MetalToolchain 2>&1 | grep -F 'Status: installed'; then
+            xcodebuild -downloadComponent MetalToolchain
+            xcodebuild -showComponent MetalToolchain 2>&1 | grep -F 'Status: installed'
+          fi
+      - name: Apply documented Xcode 27 changes locally
+        id: compat
+        run: bash scripts/xcode27.sh apply
+      - name: Test the CP44 ColorPalette backport
+        run: |
+          set -euo pipefail
+          swift build --package-path packages/ColorPalette --build-tests
+          swift test --skip-build --package-path packages/ColorPalette --parallel --xunit-output "$RUNNER_TEMP/ColorPalette.xml"
+          python3 -c 'import sys, xml.etree.ElementTree as ET; cases=list(ET.parse(sys.argv[1]).iter("testcase")); assert any("testLiveListSelectionBackgroundTracksAccentAndFallsBack" in c.attrib.get("name", "") for c in cases); print(f"ColorPalette: {len(cases)} tests; named CP44 regression ran.")' "$RUNNER_TEMP/ColorPalette.xml"
+      - name: Build native libraries
+        run: |
+          set -euo pipefail
+          if bash scripts/configure_frameworks.sh > "$RUNNER_TEMP/native.log" 2>&1; then
+            echo "configure_frameworks.sh: success"
+          else
+            rc=$?
+            tail -150 "$RUNNER_TEMP/native.log" >&2
+            exit "$rc"
+          fi
+          df -h .
+      - name: Build unsigned Telegram Debug workspace
+        run: |
+          set -euo pipefail
+          bash scripts/prepare-share-loom.sh
+          xcodebuild -quiet -workspace Telegram-Mac.xcworkspace -scheme Telegram \
+            -configuration Debug -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath "$PWD/.build/Debug" MACOSX_DEPLOYMENT_TARGET=12.0 \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
+          echo "Unsigned Telegram Debug build: success"
+      - name: Revert only Xcode 27 compatibility adjustments
+        if: always() && steps.compat.outcome == 'success'
+        run: bash scripts/xcode27.sh revert
+      - name: Check changed targets and app type-check smoke test
+        run: |
+          set -euo pipefail
+          git status --short --untracked-files=no
+          git diff --exit-code --ignore-submodules=dirty --stat HEAD
+          echo "CP44 backport against public baseline $BASE_SHA (not the current loom head)."
+          tools/tgcheck --changed --base "$BASE_SHA" --dd "$PWD/.build/Debug/Build"
+          tools/tgcheck --app --flavour debug --dd "$PWD/.build/Debug/Build"
+      - name: Record final disk state
+        if: always()
+        run: df -h .
