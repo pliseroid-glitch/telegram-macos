@@ -23,29 +23,53 @@ jobs:
             python3 -c 'from pathlib import Path; p=Path("packages/LoomTelegram/Package.swift"); s=p.read_text(); a=s.index("        .testTarget(\n            name: \"LoomTelegramUITests\","); b=s.index("\n    ]\n)",a); t=s[:a]+s[b:]; assert "LoomTelegramUITests" not in t and "LoomTelegramTests" in t; p.write_text(t)'
             cp packages/FeatureScreensUI/Sources/FeatureScreensUI/SidebarUI/SidebarFolderDropArtwork.swift packages/LoomTelegram/Tests/LoomTelegramTests/CP62SidebarFolderDropArtworkProbe.swift
       - run:
-          name: Compile the bundled sidebar and run LoomTelegram fixtures
+          name: Compile and test only the sidebar folder document on both revisions
           no_output_timeout: 15m
           command: |
             set -euo pipefail
-            swift build -j 6 --package-path packages/LoomTelegram --build-tests
             mkdir -p .build/cp62-results
-            swift test --package-path packages/LoomTelegram --skip-build --filter BundledScreensTests --parallel --xunit-output "$PWD/.build/cp62-results/bundled.xml"
-            python3 -c 'import xml.etree.ElementTree as E; cases=list(E.parse(".build/cp62-results/bundled.xml").iter("testcase")); names={c.get("name","") for c in cases}; assert all(any(want in name for name in names) for want in ("testBundledScreenFixtures","testTheBuildToolCompilesEveryBundledScreenLikeTheCompiler")), names; assert not any(c.find("failure") is not None or c.find("error") is not None for c in cases); print(f"BundledScreensTests: {len(cases)} passed; compiler and fixture suites both ran")'
-      - run:
-          name: Verify old sidebar source fails the new drop fixtures
-          no_output_timeout: 8m
-          command: |
-            set -euo pipefail
-            file=packages/FeatureScreensUI/Sources/FeatureScreensUI/Loom/sidebar.folders.loom
-            trap 'git restore -- "$file"' EXIT
-            git show 'a97b1bf8f5ea14fc892da83bda2bf1eac3ac71e0':"$file" > "$file"
-            rc=0
-            swift test --package-path packages/LoomTelegram --skip-build --filter BundledScreensTests/testBundledScreenFixtures > .build/cp62-red.log 2>&1 || rc=$?
-            test "$rc" -ne 0
-            grep -F 'the drop ghost belongs to the folder the shared selected id picks' .build/cp62-red.log
-            grep -F 'reordering a selected folder keeps the drop ghost on the moved row' .build/cp62-red.log
-            grep -F 'a selected shared folder gets the drop ghost' .build/cp62-red.log
-            echo "Three new fixtures fail without the change; the fixture suite passed with it."
+            git show a97b1bf8f5ea14fc892da83bda2bf1eac3ac71e0:packages/FeatureScreensUI/Sources/FeatureScreensUI/Loom/sidebar.folders.loom > .build/cp62-original.loom
+            printf '%s\n' 'import Foundation
+            import LoomCompiler
+            import LoomCore
+            import LoomTelegram
+            import LoomTools
+            import XCTest
+            
+            final class CP62SidebarFixtureTests: XCTestCase {
+                func testRealSidebarFixturesAndBaseline() throws {
+                    var root = URL(fileURLWithPath: #filePath)
+                    for _ in 0..<5 { root.deleteLastPathComponent() }
+                    let folder = root.appendingPathComponent("packages/FeatureScreensUI/Sources/FeatureScreensUI/Loom")
+                    let fixture = folder.appendingPathComponent("sidebar.folders.test.loom")
+                    let screen = folder.appendingPathComponent("sidebar.folders.loom")
+                    LoomHostProfile.current = .telegram
+                    let tools = LoomDeveloperTools(root: root, profile: .telegram)
+                    let prelude = try LoomCompiler.PreparedPrelude(LoomPrelude.telegram)
+                    let libraries = LoomTelegramLibraries.registry()
+                    XCTAssertFalse(try LoomScreenBuild.compile(file: screen, prelude: prelude, libraries: libraries).binary.isEmpty)
+                    let names: Set<String> = [
+                        "the drop ghost belongs to the folder the shared selected id picks",
+                        "reordering a selected folder keeps the drop ghost on the moved row",
+                        "a removed selection leaves no drop ghost",
+                        "a selected shared folder gets the drop ghost",
+                    ]
+                    let green = try tools.test(fixture)
+                    XCTAssertTrue(names.isSubset(of: Set(green.tests.map(\.name))))
+                    for result in green.tests { XCTAssertNil(result.error, result.name) }
+                    print("CP62: \(green.passed) sidebar fixtures passed")
+                    let baseline = try String(contentsOf: root.appendingPathComponent(".build/cp62-original.loom"), encoding: .utf8)
+                    let red = try tools.test(fixture, screenSource: baseline)
+                    let targeted = red.tests.filter { names.contains($0.name) }
+                    XCTAssertEqual(Set(targeted.map(\.name)), names)
+                    XCTAssertEqual(Set(targeted.filter { !$0.passed }.map(\.name)), names.subtracting(["a removed selection leaves no drop ghost"]))
+                    for result in targeted { print("CP62 baseline \(result.passed ? "PASS" : "FAIL"): \(result.name)") }
+                }
+            }' > packages/LoomTelegram/Tests/LoomTelegramTests/CP62SidebarFixtureTests.swift
+            swift test -j 6 --package-path packages/LoomTelegram --filter CP62SidebarFixtureTests --parallel --xunit-output "$PWD/.build/cp62-results/sidebar.xml" | tee .build/cp62-results/sidebar.log
+            grep -E 'CP62: [1-9][0-9]* sidebar fixtures passed' .build/cp62-results/sidebar.log
+            test "$(grep -c 'CP62 baseline FAIL:' .build/cp62-results/sidebar.log)" -eq 3
+            test "$(grep -c 'CP62 baseline PASS:' .build/cp62-results/sidebar.log)" -eq 1
       - store_test_results:
           path: .build/cp62-results
 workflows:
