@@ -1,0 +1,44 @@
+version: 2.1
+jobs:
+  compare-two-loom-baselines:
+    docker:
+      - image: swift:6.2.3-noble
+    resource_class: large
+    steps:
+      - checkout
+      - run:
+          name: Install public Linux render and profiling dependencies
+          no_output_timeout: 15m
+          command: |
+            set -euo pipefail
+            if [ "$(id -u)" -eq 0 ]; then root=""; else root=sudo; fi
+            $root apt-get update
+            $root apt-get install -y --no-install-recommends ca-certificates curl ffmpeg git imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers libvulkan1 pkg-config x11-apps x11-utils xdotool xvfb xauth xfonts-base
+            ffmpeg -hide_banner -decoders | grep libvpx-vp9
+            curl -fsSLo /tmp/loom-rustup-init https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init
+            chmod 0755 /tmp/loom-rustup-init
+            /tmp/loom-rustup-init -y --no-modify-path --default-toolchain 1.100.0 --profile minimal
+            swift --version
+      - run:
+          name: Measure both unmodified Loom scenes and count clipped image work separately
+          no_output_timeout: 18m
+          command: |
+            set -euo pipefail
+            export PATH="$HOME/.cargo/bin:$PATH"
+            export LOOM_PAIR_REF=8403af3ca2214e2462ada7dd118a46b96290b755
+            export LOOM_PAIR_PROBE=1
+            mkdir -p .loom-arena-source
+            git -C .loom-arena-source init -q
+            git -C .loom-arena-source remote add origin https://github.com/TelegramMessenger/Loom.git
+            git -C .loom-arena-source -c credential.helper= fetch --no-tags --depth=1 origin "$LOOM_PAIR_REF"
+            git -C .loom-arena-source -c advice.detachedHead=false checkout --detach FETCH_HEAD
+            bash loom-pair-ci/run.sh "$PWD/.loom-arena-source" "$PWD/.loom-arena-results" 3
+      - store_artifacts:
+          path: .loom-arena-results
+workflows:
+  diagnostic:
+    jobs:
+      - compare-two-loom-baselines:
+          filters:
+            branches:
+              only: ci-loom-arena-pair-baseline
