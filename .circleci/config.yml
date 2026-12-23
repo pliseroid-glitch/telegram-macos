@@ -26,8 +26,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP"
           export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
           set -euo pipefail
-          git rev-parse --verify HEAD^ >/dev/null 2>&1 || git fetch --deepen=1 origin "$CIRCLE_BRANCH"
-          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          CP44_SOURCE=aaa4fcbca6b4343031534e3c6b6308b86345bf98
+          git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || git fetch --depth=3 origin "refs/heads/$CIRCLE_BRANCH"
+          test "$(git rev-parse "$CP44_SOURCE^")" = "$BASE_SHA"
+          git merge-base --is-ancestor "$CP44_SOURCE" HEAD
+          test "$(git diff --name-only "$CP44_SOURCE" HEAD)" = .circleci/config.yml
           test "$(git rev-parse HEAD)" = "$CIRCLE_SHA1"
           git diff --name-only "$BASE_SHA" HEAD
           test "$(git diff --name-only "$BASE_SHA" HEAD -- packages/ColorPalette | wc -l | tr -d ' ')" = 3
@@ -98,6 +101,7 @@ jobs:
           ensure_tool glibtool libtool
           ensure_tool automake automake
           ensure_tool pkg-config pkg-config
+          ensure_tool zstd zstd
           ensure_formula openssl@3
           ninja --version
     - run:
@@ -210,6 +214,16 @@ jobs:
           export RUNNER_TEMP="$HOME/cp44-logs"
           mkdir -p "$RUNNER_TEMP"
           export PATH="$HOME/.circleci-cp44/meson/bin:$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
+          command -v zstd
+          zstd --version
+          smoke="$(mktemp -d)"
+          trap 'rm -rf "$smoke"' EXIT
+          mkdir "$smoke/out"
+          printf '%s\n' 'cp44-zstd-probe' > "$smoke/probe.txt"
+          /usr/bin/tar -cf "$smoke/probe.tar" -C "$smoke" probe.txt
+          zstd -q -- "$smoke/probe.tar"
+          /usr/bin/tar -xf "$smoke/probe.tar.zst" -C "$smoke/out"
+          cmp "$smoke/probe.txt" "$smoke/out/probe.txt"
           bash scripts/configure_frameworks.sh 2>&1 | tee "$RUNNER_TEMP/native.log"
           df -h .
         no_output_timeout: 30m
