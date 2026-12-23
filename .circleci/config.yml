@@ -1,0 +1,61 @@
+version: 2.1
+jobs:
+  metal-preflight:
+    macos:
+      xcode: '27.1'
+    resource_class: m4pro.medium
+    steps:
+      - run:
+          name: Verify the GUI and Metal for GPUI benchmarking
+          no_output_timeout: 2m
+          command: |
+            set -euo pipefail
+            xcodebuild -version
+            sw_vers
+            uname -m
+            cat > /tmp/gpui-preflight.swift \<<'SWIFT'
+            import AppKit
+            import Metal
+            import QuartzCore
+            let app = NSApplication.shared
+            guard let display = NSScreen.main, let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(), let buffer = queue.makeCommandBuffer() else {
+                print("NO_METAL_OR_WINDOWSERVER")
+                exit(69)
+            }
+            print("Metal:", device.name, "Screen:", display.frame, "Refresh:", display.maximumFramesPerSecond)
+            buffer.commit()
+            buffer.waitUntilCompleted()
+            guard buffer.status == .completed else { exit(70) }
+            app.setActivationPolicy(.regular)
+            let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 240, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
+            let view = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 160))
+            view.wantsLayer = true
+            window.contentView = view
+            window.orderFrontRegardless()
+            let layer = CALayer()
+            layer.frame = CGRect(x: 0, y: 0, width: 30, height: 30)
+            layer.backgroundColor = NSColor.red.cgColor
+            view.layer!.addSublayer(layer)
+            CATransaction.flush()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+            let animation = CABasicAnimation(keyPath: "position.x")
+            animation.fromValue = 15
+            animation.toValue = 180
+            animation.duration = 2
+            layer.add(animation, forKey: "motion")
+            CATransaction.flush()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            guard let x = layer.presentation()?.position.x, x > 15, x < 180 else {
+                print("NO_WORKING_CA_PRESENTATION")
+                exit(71)
+            }
+            print("GPUI_PREFLIGHT_PASS")
+            SWIFT
+            swift /tmp/gpui-preflight.swift
+workflows:
+  gpui-benchmark-runner-smoke:
+    jobs:
+      - metal-preflight:
+          filters:
+            branches:
+              only: ci-loom630-metal-preflight
