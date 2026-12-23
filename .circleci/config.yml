@@ -1,0 +1,35 @@
+version: 2.1
+jobs:
+  activity:
+    macos:
+      xcode: '27.1'
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: Run exact assistant activity source and XCTest with public dependencies
+          no_output_timeout: 15m
+          command: |
+            set -euo pipefail
+            test "$(git rev-parse HEAD^)" = 929eb023ba4a92bafffb00c20687bc40ee1f3da5
+            test "$(git --no-pager diff --name-only HEAD^ HEAD)" = .circleci/config.yml
+            git --no-pager diff --check 0ae4f4893999536b7748efb566f700c1bc09ea5c 929eb023ba4a92bafffb00c20687bc40ee1f3da5
+            git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom
+            d="$PWD/.build/assistant-test"
+            mkdir -p "$d"
+            printf '%s' 'Ly8gc3dpZnQtdG9vbHMtdmVyc2lvbjo1LjkKaW1wb3J0IFBhY2thZ2VEZXNjcmlwdGlvbgoKbGV0IHBhY2thZ2UgPSBQYWNrYWdlKAogICAgbmFtZTogIkFzc2lzdGFudEFjdGl2aXR5VmVyaWZpY2F0aW9uIiwKICAgIHBsYXRmb3JtczogWy5tYWNPUygudjEwXzEzKV0sCiAgICBkZXBlbmRlbmNpZXM6IFsKICAgICAgICAucGFja2FnZShuYW1lOiAiTG9vbSIsIHBhdGg6ICIuLi9Mb29tIiksCiAgICAgICAgLnBhY2thZ2UobmFtZTogIk5ldXJhbEFjdGl2aXR5Vmlld3MiLCBwYXRoOiAiLi4vTmV1cmFsQWN0aXZpdHlWaWV3cyIpCiAgICBdLAogICAgdGFyZ2V0czogWwogICAgICAgIC50YXJnZXQobmFtZTogIkFJQXNzaXN0YW50VUkiLCBkZXBlbmRlbmNpZXM6IFsKICAgICAgICAgICAgLnByb2R1Y3QobmFtZTogIkxvb21Db3JlIiwgcGFja2FnZTogIkxvb20iKSwKICAgICAgICAgICAgLnByb2R1Y3QobmFtZTogIkxvb21VSSIsIHBhY2thZ2U6ICJMb29tIiksCiAgICAgICAgICAgIC5wcm9kdWN0KG5hbWU6ICJOZXVyYWxBY3Rpdml0eVZpZXdzIiwgcGFja2FnZTogIk5ldXJhbEFjdGl2aXR5Vmlld3MiKQogICAgICAgIF0sIHBhdGg6ICJTb3VyY2VzIiwgc291cmNlczogWyJBSUFzc2lzdGFudEFjdGl2aXR5TGF5ZXIuc3dpZnQiXSksCiAgICAgICAgLnRlc3RUYXJnZXQobmFtZTogIkFJQXNzaXN0YW50QWN0aXZpdHlMYXllclRlc3RzIiwgZGVwZW5kZW5jaWVzOiBbCiAgICAgICAgICAgICJBSUFzc2lzdGFudFVJIiwKICAgICAgICAgICAgLnByb2R1Y3QobmFtZTogIkxvb21Db3JlIiwgcGFja2FnZTogIkxvb20iKSwKICAgICAgICAgICAgLnByb2R1Y3QobmFtZTogIkxvb21VSSIsIHBhY2thZ2U6ICJMb29tIikKICAgICAgICBdLCBwYXRoOiAiVGVzdHMiLCBzb3VyY2VzOiBbIkFJQXNzaXN0YW50QWN0aXZpdHlMYXllclRlc3RzLnN3aWZ0Il0pCiAgICBdCikK' | base64 -D > "$d/Activity.Package.swift"
+            printf '%s' 'IyEvdXNyL2Jpbi9lbnYgYmFzaApzZXQgLWV1byBwaXBlZmFpbAoKaGVyZT0iJChjZCAiJChkaXJuYW1lICIke0JBU0hfU09VUkNFWzBdfSIpIiAmJiBwd2QpIgpyZXBvPSIkKGdpdCAtQyAiJHsxOi0ufSIgcmV2LXBhcnNlIC0tc2hvdy10b3BsZXZlbCkiCnNvdXJjZV9maWxlPXBhY2thZ2VzL0FJQXNzaXN0YW50VUkvU291cmNlcy9BSUFzc2lzdGFudFVJL0FJQXNzaXN0YW50QWN0aXZpdHlMYXllci5zd2lmdAp0ZXN0X2ZpbGU9cGFja2FnZXMvQUlBc3Npc3RhbnRVSS9UZXN0cy9BSUFzc2lzdGFudFVJVGVzdHMvQUlBc3Npc3RhbnRBY3Rpdml0eUxheWVyVGVzdHMuc3dpZnQKCnRlc3QgIiQodW5hbWUgLXMpIiA9IERhcndpbiB8fCB7IHByaW50ZiAnJXNcbicgJ1RoZXNlIHRlc3RzIHJlcXVpcmUgbmF0aXZlIG1hY09TLicgPiYyOyBleGl0IDE7IH0KY29tbWFuZCAtdiBzd2lmdCA+L2Rldi9udWxsCnRlc3QgLWYgIiRyZXBvL3BhY2thZ2VzL05ldXJhbEFjdGl2aXR5Vmlld3MvUGFja2FnZS5zd2lmdCIKdGVzdCAtZiAiJHJlcG8vcGFja2FnZXMvTG9vbS9QYWNrYWdlLnN3aWZ0IiB8fCB7IHByaW50ZiAnJXNcbicgJ0luaXRpYWxpemUgb25seSB0aGUgcHVibGljIHN1Ym1vZHVsZTogZ2l0IHN1Ym1vZHVsZSB1cGRhdGUgLS1pbml0IC0tIHBhY2thZ2VzL0xvb20nID4mMjsgZXhpdCAxOyB9CnBpbj0iJChnaXQgLUMgIiRyZXBvIiByZXYtcGFyc2UgSEVBRDpwYWNrYWdlcy9Mb29tKSIKdGVzdCAiJChnaXQgLUMgIiRyZXBvL3BhY2thZ2VzL0xvb20iIHJldi1wYXJzZSBIRUFEKSIgPSAiJHBpbiIgfHwgeyBwcmludGYgJ0xvb20gY2hlY2tvdXQgZG9lcyBub3QgbWF0Y2ggcGluICVzXG4nICIkcGluIiA+JjI7IGV4aXQgMTsgfQoKc2NyYXRjaD0iJChta3RlbXAgLWQgIiRyZXBvL3BhY2thZ2VzLy5hc3Npc3RhbnQtYWN0aXZpdHktY2hlY2suWFhYWFhYIikiCnRyYXAgJ3JtIC1yZiAtLSAiJHNjcmF0Y2giJyBFWElUCm1rZGlyICIkc2NyYXRjaC9Tb3VyY2VzIiAiJHNjcmF0Y2gvVGVzdHMiCmNwICIkaGVyZS9BY3Rpdml0eS5QYWNrYWdlLnN3aWZ0IiAiJHNjcmF0Y2gvUGFja2FnZS5zd2lmdCIKY3AgIiRyZXBvLyRzb3VyY2VfZmlsZSIgIiRzY3JhdGNoL1NvdXJjZXMvIgpjcCAiJHJlcG8vJHRlc3RfZmlsZSIgIiRzY3JhdGNoL1Rlc3RzLyIKY21wICIkcmVwby8kc291cmNlX2ZpbGUiICIkc2NyYXRjaC9Tb3VyY2VzLyR7c291cmNlX2ZpbGUjIyovfSIKY21wICIkcmVwby8kdGVzdF9maWxlIiAiJHNjcmF0Y2gvVGVzdHMvJHt0ZXN0X2ZpbGUjIyovfSIKdW5zZXQgTE9PTV9QT1JUQUJMRQpnaXQgLUMgIiRyZXBvIiByZXYtcGFyc2UgSEVBRApzd2lmdCAtLXZlcnNpb24Kc3dpZnQgdGVzdCAtLXBhY2thZ2UtcGF0aCAiJHNjcmF0Y2giIC0tZmlsdGVyIEFJQXNzaXN0YW50QWN0aXZpdHlMYXllclRlc3RzCg==' | base64 -D > "$d/run-activity-tests.sh"
+            xcodebuild -version
+            bash "$d/run-activity-tests.sh" "$PWD" 2>&1 | tee "$d/assistant.log"
+            grep -q 'testPlaysAsMediaInTheOverlayWindow.*passed' "$d/assistant.log"
+            grep -q 'testFinishWithoutMarkCompletesAtOnce.*passed' "$d/assistant.log"
+            grep -q 'testMosaicSettlesBeforeCompleting.*passed' "$d/assistant.log"
+      - store_artifacts:
+          path: .build/assistant-test
+workflows:
+  verify-assistant-activity:
+    jobs:
+      - activity:
+          filters:
+            branches:
+              only: ci-1542-native-activity-uint8
