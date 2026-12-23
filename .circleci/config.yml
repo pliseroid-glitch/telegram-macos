@@ -1,0 +1,46 @@
+version: 2.1
+jobs:
+  verify-cp44-review:
+    macos:
+      xcode: '27.1'
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: Verify the exact review revision
+          command: |
+            set -euo pipefail
+            test "$(git rev-parse HEAD^)" = 'c5341c50374f8021b27381e5f677948bf7b5256e'
+            test "$(git diff --name-only HEAD^ HEAD)" = .circleci/config.yml
+            xcodebuild -version
+            sw_vers
+      - run:
+          name: Build and test ColorPalette
+          command: |
+            set -euo pipefail
+            swift build --package-path packages/ColorPalette --build-tests
+            mkdir -p .build/cp44-results
+            swift test --package-path packages/ColorPalette --skip-build --parallel --xunit-output "$PWD/.build/cp44-results/ColorPalette.xml"
+            python3 -c 'import xml.etree.ElementTree as E; cases=list(E.parse(".build/cp44-results/ColorPalette.xml").iter("testcase")); assert cases and any("testTheLiveSystemPaletteFollowsTheSystemColors" in c.get("name","") for c in cases); assert not any(c.find("failure") is not None or c.find("error") is not None for c in cases); print(f"ColorPalette: {len(cases)} tests passed, including live selection background")'
+      - run:
+          name: Verify original source fails the live palette regression
+          command: |
+            set -euo pipefail
+            file=packages/ColorPalette/Sources/ColorPalette/ColorPalette.swift
+            git fetch --no-tags --depth=1 origin 3305f788b29ba183a2fa7f257e85195358fd4652
+            git show FETCH_HEAD:"$file" > "$file"
+            trap 'git restore -- "$file"' EXIT
+            report="$PWD/.build/cp44-red.xml"
+            rc=0
+            swift test --package-path packages/ColorPalette --parallel --filter testTheLiveSystemPaletteFollowsTheSystemColors --xunit-output "$report" || rc=$?
+            test "$rc" -ne 0
+            python3 -c 'import sys, xml.etree.ElementTree as E; cases=list(E.parse(sys.argv[1]).iter("testcase")); assert len(cases)==1 and "testTheLiveSystemPaletteFollowsTheSystemColors" in cases[0].get("name",""); assert cases[0].find("failure") is not None and cases[0].find("error") is None; print("Live palette regression fails on original source and passed on review revision")' "$report"
+      - store_test_results:
+          path: .build/cp44-results
+workflows:
+  cp44-review-tests:
+    jobs:
+      - verify-cp44-review:
+          filters:
+            branches:
+              only: ci-cp44-review-c5341c5
