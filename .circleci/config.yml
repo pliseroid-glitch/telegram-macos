@@ -49,6 +49,22 @@ jobs:
             ) 2>&1 | tee evidence/gpui-build.log
             test -f loom-base/Devkit/gpui/target/LoomGPUI.bundle/Contents/MacOS/LoomGPUI
       - run:
+          name: Reproduce incomplete GPUI report and expose native benchmark errors
+          no_output_timeout: 25m
+          command: |
+            set -euo pipefail
+            export GIT_PAGER=cat PAGER=cat TERM=dumb LOOM_BENCH=1 LOOM_BACKEND=gpui
+            export LOOM_GPUI_BUNDLE="$PWD/loom-base/Devkit/gpui/target/LoomGPUI.bundle"
+            swift build -c release --package-path loom-base --scratch-path loom-base/.build/bench --product LoomLayoutBench 2>&1 | tee evidence/layout-base-build.log
+            bin=$(swift build -c release --package-path loom-base --scratch-path loom-base/.build/bench --product LoomLayoutBench --show-bin-path)
+            set +e
+            "$bin/LoomLayoutBench" --backend gpui --scenario chat-fling-live --runs 3 --json "$PWD/evidence/native-base.json" --snapshots "$PWD/evidence/native-shots" 2>&1 | tee evidence/native-base.log
+            code=${PIPESTATUS[0]}
+            set -e
+            echo "Native baseline benchmark exit: $code"
+            test "$code" -eq 0
+            python3 -c 'import json; d=json.load(open("evidence/native-base.json")); assert len(d["scenarios"]["chat-fling-live"]["perRun"]) == 3'
+      - run:
           name: Run upstream Arena duel on the same Mac with Metal
           no_output_timeout: 55m
           command: |
@@ -62,6 +78,7 @@ jobs:
             test -s evidence/duel.json
             test -s evidence/duel/base.json
             test -s evidence/duel/head.json
+            python3 -c 'import json; paths=["evidence/duel/base.json","evidence/duel/head.json"]; ss=[json.load(open(p))["benches"]["chat-fling-live"] for p in paths]; print([(s["failed"], list(s["tracks"])) for s in ss]); assert all(not s["failed"] and all(s["tracks"].get(k,{}).get("batches") for k in ("time","instructions")) for s in ss), "No valid frame-time/instruction data on both GPUI builds"'
       - store_artifacts:
           path: evidence
 workflows:
@@ -70,4 +87,4 @@ workflows:
       - gpui-duel:
           filters:
             branches:
-              only: ci-loom-mask-1283-arena
+              only: ci-loom-mask-1283-arena-diagnose
