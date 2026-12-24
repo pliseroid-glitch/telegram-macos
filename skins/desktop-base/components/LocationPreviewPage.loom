@@ -1,3 +1,0 @@
-component LocationPreviewPage() {
-    Screen { content }.background(.card)
-}

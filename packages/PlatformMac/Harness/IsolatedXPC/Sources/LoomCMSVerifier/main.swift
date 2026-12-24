@@ -1,3 +1,0 @@
-import LoomCMSHelperServer
-
-LoomCMSHelperService.run()

@@ -1,3 +1,0 @@
-import ImageDecodeServer
-
-ImageDecodeService.run()

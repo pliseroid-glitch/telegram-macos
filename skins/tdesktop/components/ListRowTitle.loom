@@ -1,3 +1,0 @@
-component ListRowTitle(text, role = "primary", enabled = true) {
-    Text(text).font(.row).color(enabled ? (role == "primary" ? "rowText" : (listTitleInks[role] ?? "rowText")) : "secondary")
-}

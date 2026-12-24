@@ -1,4 +1,0 @@
-component DownloadCapsule(viewportWidth, title, status, progress, downloading, scale, duration) {
-    DownloadsCapsule(width: viewportWidth, title: title, status: status, progress: progress, downloading: downloading, scale: scale, duration: duration)
-        .accessibility(title + " " + status, role: "button").id("downloads").onTap { emit("open") }
-}

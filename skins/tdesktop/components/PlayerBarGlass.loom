@@ -1,3 +1,0 @@
-component PlayerBarGlass(width, height) {
-    Rect().fill("card").frame(width: width, height: height).id("glass")
-}

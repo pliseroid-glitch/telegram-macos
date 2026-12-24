@@ -1,6 +1,0 @@
-component GiftPreviewCardPanel(tint) {
-    Rect()
-        .background("serviceBackground")
-        .cornerRadius(20)
-        .clip()
-}

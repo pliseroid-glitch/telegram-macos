@@ -1,3 +1,0 @@
-import LoomAppsHost
-
-LoomAppHost.main()

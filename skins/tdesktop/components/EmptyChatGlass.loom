@@ -1,3 +1,0 @@
-component EmptyChatGlass(width, height, radius, tint, assistant) {
-    Rect().frame(width: width, height: height).background(tint).cornerRadius(radius)
-}

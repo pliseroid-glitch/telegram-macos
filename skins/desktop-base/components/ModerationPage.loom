@@ -1,7 +1,0 @@
-component ModerationPage(layout) {
-    if layout == "grouped" {
-        slot grouped {}
-    } else {
-        slot checklist {}
-    }
-}

@@ -1,3 +1,0 @@
-import ModelPreviewImport
-
-ModelPreviewImportService.run()

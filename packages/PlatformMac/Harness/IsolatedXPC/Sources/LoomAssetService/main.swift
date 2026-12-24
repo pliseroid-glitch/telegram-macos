@@ -1,3 +1,0 @@
-import LoomAssetHelperServer
-
-LoomAssetHelperService.run()

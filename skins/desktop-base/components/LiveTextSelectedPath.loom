@@ -1,3 +1,0 @@
-component LiveTextSelectedPath(path) {
-    Path(path).fill("accent@0.4")
-}

@@ -1,3 +1,0 @@
-component GiftNftLayout(integrated = false) {
-    slot layout(["authorPill": false, "extra": 0, "tableTop": 20, "tableInset": pageInset]) {}
-}

@@ -1,3 +1,0 @@
-component SettingsRowValue(text) {
-    Text(text).font(.row).color(.accent).offsetY(2).accessibility(role: "staticText")
-}

@@ -1,3 +1,0 @@
-component GiftNftTableFrame(integrated = false) {
-    TableFrame { content }
-}

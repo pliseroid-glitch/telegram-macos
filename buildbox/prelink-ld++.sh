@@ -1,1 +1,0 @@
-prelink-ld.sh

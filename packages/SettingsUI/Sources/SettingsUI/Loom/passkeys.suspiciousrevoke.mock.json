@@ -1,6 +1,0 @@
-{
-  "state": {"location": "Dubai, UAE", "device": "MacBook Pro"},
-  "scenarios": {
-    "ready": {"state": {"elapsed": 5}}
-  }
-}

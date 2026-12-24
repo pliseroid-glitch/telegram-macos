@@ -1,3 +1,0 @@
-import LoomCompilerServer
-
-LoomCompileService.run()

@@ -1,3 +1,0 @@
-test "names the chat" {
-    expect(element("chat").text == "Design Team")
-}

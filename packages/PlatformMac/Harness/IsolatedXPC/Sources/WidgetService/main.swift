@@ -1,3 +1,0 @@
-import WidgetServiceServer
-
-WidgetService.run()

@@ -1,3 +1,0 @@
-component ChatInputSlowModeGlass(sl, idp) {
-    ChatInputSlowModeFace(sl: sl, idp: idp)
-}

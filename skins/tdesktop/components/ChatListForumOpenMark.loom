@@ -1,3 +1,0 @@
-component ChatListForumOpenMark() {
-    HStack(spacing: 0) { Spacer() }.frame(width: 10, height: 46).background("listSelection").cornerRadius(5)
-}

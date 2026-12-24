@@ -1,7 +1,0 @@
-func sendIcon(s) {
-    let icon = s.key == "done" ? "icon.chatHeaderDone" : "icon.sendMessageLarge"
-    let size = imageSize(icon)
-    return ["icon": icon, "iconW": size == nil ? 0 : size[0], "iconH": size == nil ? 0 : size[1]]
-}
-func sendInks(s) = mergeRecord(s, s.icon == nil || s.icon == "" ? mergeRecord(sendIcon(s), ["spark": "accentText"]) : ["spark": "accentText"])
-func sendCapsule(capsule, s) = [...capsule, "fill": "accent", "pressedFill": "accent@0.8", "radius": s.h / 2]

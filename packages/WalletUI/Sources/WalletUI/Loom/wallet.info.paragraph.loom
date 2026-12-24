@@ -1,5 +1,0 @@
-func hashAt(t) = findIndex(range(count(t)), i => substring(t, i, i + 1) == "#")
-
-component Paragraph(icon, title, text, inline) {
-    WalletInfoParagraph(icon: icon, title: title, text: text, inline: inline, hashAt: hashAt(text))
-}

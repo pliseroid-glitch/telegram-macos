@@ -1,3 +1,0 @@
-component ProfileNavigationSurface(width, height, bar, colored = false, edge = nil) {
-    Media("peerHeader:navigationBackdrop", state: ["fade": edge, "shown": edge != nil]).frame(width: width, height: height)
-}

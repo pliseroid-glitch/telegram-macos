@@ -1,7 +1,0 @@
-state symbol = ""
-state label = ""
-
-PluginFloatingButton(symbol: symbol)
-    .accessibility(label, role: "button").tooltip(label)
-    .onTap { emit("tap") }
-    .id("button")

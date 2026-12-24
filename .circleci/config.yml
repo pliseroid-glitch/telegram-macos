@@ -1,74 +1,73 @@
 version: 2.1
-commands:
-  prepare-loom:
-    steps:
-      - checkout
-      - run:
-          name: Fetch exact Loom baseline and check patch
-          command: |
-            set -eu
-            mkdir -p evidence
-            base=28d18034390483ab19c301a89cd6022f08c52fd1
-            patch="$PWD/.circleci/loom-mask.patch"
-            if command -v sha256sum >/dev/null 2>&1; then digest=$(sha256sum "$patch"); else digest=$(shasum -a 256 "$patch"); fi
-            test "${digest%% *}" = 619cc3cfd1feeec58f42441becaaa03ab0ce04460ec9eae3df9165658a284487
-            git init -q loom-source
-            git -C loom-source fetch --no-tags --depth=1 https://github.com/TelegramMessenger/Loom.git "$base"
-            git -C loom-source checkout -q --detach FETCH_HEAD
-            test "$(git -C loom-source rev-parse HEAD)" = "$base"
-            git -C loom-source apply --check "$patch"
-            uname -a
-            swift --version
 jobs:
-  portable-mask:
-    docker:
-      - image: swift:6.2.3-noble
-    resource_class: large
-    steps:
-      - prepare-loom
-      - run:
-          name: Run Loom portable mask XCTest on Linux
-          no_output_timeout: 30m
-          command: |
-            set -euo pipefail
-            if ! dpkg -s zlib1g-dev >/dev/null 2>&1; then apt-get update && apt-get install -y --no-install-recommends zlib1g-dev; fi
-            git -C loom-source apply "$PWD/.circleci/loom-mask.patch"
-            git --no-pager -C loom-source diff --check
-            swift test --package-path loom-source --jobs 4 --filter GPUIOverlayMaskStateTests 2>&1 | tee evidence/linux.log
-            grep -q 'Executed 2 tests, with 0 failures' evidence/linux.log
-      - store_artifacts:
-          path: evidence
-  native-mask:
+  gpui-duel:
     macos:
       xcode: '27.1'
     resource_class: m4pro.medium
     steps:
-      - prepare-loom
+      - checkout
       - run:
-          name: Compare original and candidate with real macOS CALayer
-          no_output_timeout: 30m
+          name: Verify identical source base and native GPUI prerequisites
           command: |
             set -euo pipefail
             export GIT_PAGER=cat PAGER=cat TERM=dumb
-            xcodebuild -version
-            sw_vers
-            swift -e 'import CoreGraphics; import Metal; print("GPUI runner: displayID=\(CGMainDisplayID()) metal=\(MTLCreateSystemDefaultDevice() != nil)")' | tee evidence/macos-runtime.log
+            mkdir -p evidence
+            base=f20781bfd31c8ee9c37fde1dcb9d1d3f2ef5cd8e
             patch="$PWD/.circleci/loom-mask.patch"
-            filter='GPUIHostTests/testOverlayMaskReusesLayersWhenReorderedResizedAndReattached'
-            flags=(-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types)
-            git -C loom-source apply --include='Tests/LoomUITests/GPUIHostTests.swift' "$patch"
-            swift test --package-path loom-source --jobs 6 "${flags[@]}" --filter "$filter" 2>&1 | tee evidence/mac-base.log
-            grep -q 'Executed 1 test, with 0 failures' evidence/mac-base.log
-            git -C loom-source apply --exclude='Tests/LoomUITests/GPUIHostTests.swift' "$patch"
-            git --no-pager -C loom-source diff --check
-            swift test --package-path loom-source --jobs 6 "${flags[@]}" --filter "$filter" 2>&1 | tee evidence/mac-head.log
-            grep -q 'Executed 1 test, with 0 failures' evidence/mac-head.log
+            test "$(shasum -a 256 "$patch" | cut -d' ' -f1)" = 619cc3cfd1feeec58f42441becaaa03ab0ce04460ec9eae3df9165658a284487
+            git init -q loom-base
+            git -C loom-base fetch --no-tags --depth=1 https://github.com/TelegramMessenger/Loom.git "$base"
+            git -C loom-base checkout -q --detach FETCH_HEAD
+            test "$(git -C loom-base rev-parse HEAD)" = "$base"
+            git -C loom-base worktree add --detach "$PWD/loom-head" "$base"
+            git -C loom-head apply --index "$patch"
+            git --no-pager -C loom-head diff --cached --check
+            git -C loom-head -c user.name='CI comparison' -c user.email='ci@example.invalid' commit -qm 'Apply the reviewed overlay mask patch'
+            git -C loom-head diff --check "$base" HEAD
+            git -C loom-head diff --quiet "$base" HEAD -- Devkit/gpui tools/arena Benchmarks
+            {
+              git -C loom-base rev-parse HEAD
+              git -C loom-head rev-parse HEAD
+              xcodebuild -version
+              sw_vers
+              swift -e 'import CoreGraphics; import Metal; let display = CGMainDisplayID(); let metal = MTLCreateSystemDefaultDevice(); print("GPUI runner: displayID=\(display) metal=\(metal != nil)"); precondition(display != 0 && metal != nil)'
+            } | tee evidence/macos-runtime.log
+      - run:
+          name: Build the unchanged native GPUI bridge in Release
+          no_output_timeout: 25m
+          command: |
+            set -euo pipefail
+            export PATH="$HOME/.cargo/bin:$PATH"
+            if ! command -v rustup >/dev/null 2>&1; then
+              curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            fi
+            (
+              cd loom-base/Devkit/gpui
+              rustc --version
+              cd ../..
+              bash Devkit/gpui/build.sh release
+            ) 2>&1 | tee evidence/gpui-build.log
+            test -f loom-base/Devkit/gpui/target/LoomGPUI.bundle/Contents/MacOS/LoomGPUI
+      - run:
+          name: Run upstream Arena duel on the same Mac with Metal
+          no_output_timeout: 55m
+          command: |
+            set -euo pipefail
+            export GIT_PAGER=cat PAGER=cat TERM=dumb
+            export LOOM_GPUI_BUNDLE="$PWD/loom-base/Devkit/gpui/target/LoomGPUI.bundle"
+            export PYTHONUNBUFFERED=1
+            mkdir -p evidence/duel
+            echo "Arena duel: chat-fling-live, backend=gpui, same Mac and GPUI bundle"
+            python3 -B loom-base/tools/arena/arena duel --backend gpui --base "$PWD/loom-base" --head "$PWD/loom-head" --json "$PWD/evidence/duel.json" --keep "$PWD/evidence/duel" chat-fling-live 2>&1 | tee evidence/duel.log
+            test -s evidence/duel.json
+            test -s evidence/duel/base.json
+            test -s evidence/duel/head.json
       - store_artifacts:
           path: evidence
 workflows:
-  verify-mask:
+  verify-mask-arena:
     jobs:
-      - native-mask:
+      - gpui-duel:
           filters:
             branches:
-              only: ci-loom-mask-1283-v2-mac
+              only: ci-loom-mask-1283-arena

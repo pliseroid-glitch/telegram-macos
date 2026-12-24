@@ -1,4 +1,0 @@
-import telegram
-state selected = "message:2:42:0:7"
-state message = "placeholder" from telegram.messages.get(selected)
-Text("")

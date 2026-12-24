@@ -1,2 +1,0 @@
-
-public let diceIdle: String = "#⃣"

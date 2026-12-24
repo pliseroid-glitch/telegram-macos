@@ -1,3 +1,0 @@
-test "shows the count" {
-    expect(element("value").text == "3")
-}

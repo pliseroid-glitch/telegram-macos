@@ -1,3 +1,0 @@
-component FolderTabIndicator() {
-    Rect().background("accent").cornerRadius(2).hardEdges()
-}

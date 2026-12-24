@@ -1,3 +1,0 @@
-component CallVideoSlot(source, preview, mirrored) {
-    Media(source).cornerRadius(preview ? 10 : 0, curve: "continuous").clip().scaleX(mirrored ? -1 : 1)
-}

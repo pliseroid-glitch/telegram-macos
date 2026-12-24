@@ -1,3 +1,0 @@
-component PickerBadge() {
-    ZStack { content }.background("filledButton@0.6").cornerRadius(4)
-}

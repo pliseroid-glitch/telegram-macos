@@ -1,3 +1,0 @@
-test "shows the title" {
-    expect(element("title").text == "{{TITLE}}")
-}

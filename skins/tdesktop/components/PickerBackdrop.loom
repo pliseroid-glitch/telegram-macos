@@ -1,3 +1,0 @@
-component PickerBackdrop(material = "window", radius = 0) {
-    Rect().background(material == "dark" ? color("#000000", opacity: 0.7) : color(.card)).cornerRadius(radius)
-}

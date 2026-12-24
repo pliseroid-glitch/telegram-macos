@@ -1,3 +1,0 @@
-component LinkCopyPlate() {
-    HStack(spacing: 0) { content }.background("highlight").cornerRadius(5)
-}

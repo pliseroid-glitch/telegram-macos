@@ -1,8 +1,0 @@
-{
-  "libraries": {
-    "account.canAdd": {"value": true}
-  },
-  "scenarios": {
-    "noAdd": {"libraries": {"account.canAdd": {"value": false}}}
-  }
-}

@@ -1,3 +1,0 @@
-import stickers
-state ids = [] from stickers.statusEmoji()
-Text("emoji")

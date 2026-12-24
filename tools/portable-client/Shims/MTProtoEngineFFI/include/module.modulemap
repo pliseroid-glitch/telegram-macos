@@ -1,4 +1,0 @@
-module MTProtoEngineFFI {
-    header "mtproto_engine.h"
-    export *
-}

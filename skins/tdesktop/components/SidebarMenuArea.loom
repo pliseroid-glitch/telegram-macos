@@ -1,3 +1,0 @@
-component SidebarMenuArea(width, height) {
-    ZStack { content }.frame(width: width, height: height).background("#293A4C|#0E1621")
-}
