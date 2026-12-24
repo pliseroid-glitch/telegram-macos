@@ -1,61 +1,40 @@
 version: 2.1
 jobs:
-  verify-story-reactions:
+  archive-release-ab:
     docker:
       - image: swift:6.2.3-noble
     resource_class: large
     steps:
       - checkout
       - run:
-          name: Run StoryViewerPolicy and compare lint findings with its base
-          no_output_timeout: 8m
+          name: Compare original and candidate Loom ZIP extraction in Release
+          no_output_timeout: 18m
           command: |
             set -euo pipefail
-            if ! command -v python3 >/dev/null; then
+            if ! command -v python3 >/dev/null || ! test -r /usr/include/zlib.h; then
               root=""; if [ "$(id -u)" -ne 0 ]; then root=sudo; fi
               $root apt-get update
-              $root apt-get install -y --no-install-recommends python3
+              $root apt-get install -y --no-install-recommends python3 zlib1g-dev
             fi
-            base=fc64d2a436b71ab8046d280f3b74aeabc06ee7a7
-            head=fd49696bbac30c8fc0dbce3d7dc6716f9fb82342
-            compare="$PWD/.circleci/compare-story-lints.py"
-            out="$PWD/story-results"
-            mkdir -p "$out"
-            git init -q verify
-            cd verify
-            git remote add origin https://github.com/pliseroid-glitch/telegram-macos.git
-            git fetch --no-tags --depth=2 --filter=blob:none origin "$head"
-            test "$(git rev-parse "$head^")" = "$base"
-            git --no-pager diff --check "$base" "$head"
-            run_lints() {
-              local stage="$1" tool rc
-              local -a extra
-              for tool in lint-swift-size lint-deps lint-platform lint-portable lint-libraries lint-skin-coverage lint-skin-branches lint-native-ui lint-screen-registrations; do
-                rc=0
-                extra=()
-                if [ "$tool" = lint-native-ui ]; then extra=(--base "$base"); fi
-                timeout 120 python3 -B "tools/$tool" --ci "${extra[@]}" > "$out/$stage-$tool.log" 2>&1 || rc=$?
-                printf '%s %s %s\n' "$stage" "$tool" "$rc" | tee -a "$out/status.txt"
-                if [ "$rc" -gt 1 ]; then tail -80 "$out/$stage-$tool.log"; return "$rc"; fi
-              done
-            }
-            git checkout --detach "$base"
-            git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom tools/agent-harness
-            run_lints baseline
-            git checkout --detach "$head"
-            run_lints candidate
-            git --no-pager diff --numstat "$base" "$head"
-            swift --version
-            python3 -B tools/test-linux-parsers StoryViewerPolicyTests 2>&1 | tee "$out/swift-test.log"
-            swiftc -frontend -parse packages/StoriesUI/Sources/StoriesUI/StoryViewerSurface.swift packages/StoriesUI/Sources/StoriesUI/StoryInputBar.swift
-            echo "Native integration syntax parsed, not typechecked or built"
-            python3 -B "$compare" "$out"
+            printf '%s  %s\n' dc951dd139c6667f87c4a6e0319227716099c0a85b9804c55327837c8db80cfd .circleci/archive-probe.tar.gz | sha256sum -c
+            mkdir -p probe evidence
+            tar -xzf .circleci/archive-probe.tar.gz -C probe
+            base=bac803fca1d4aeb97e4beabc3f200745e75a4a0f
+            git init -q loom-source
+            git -C loom-source remote add origin https://github.com/TelegramMessenger/Loom.git
+            git -C loom-source fetch --no-tags --depth=1 origin "$base"
+            rc=0
+            python3 -B probe/repro.py loom-source "$base" result --archive-tests 2>&1 | tee evidence/run.log || rc=$?
+            for f in environment.json samples.csv summary.json package-tests-A.log package-tests-B.log; do
+              if [ -f "result/$f" ]; then cp "result/$f" evidence/; fi
+            done
+            exit "$rc"
       - store_artifacts:
-          path: story-results
+          path: evidence
 workflows:
-  diagnostic:
+  archive-compare:
     jobs:
-      - verify-story-reactions:
+      - archive-release-ab:
           filters:
             branches:
-              only: ci-2946-story-reaction-policy
+              only: ci-loom-archive-ab
