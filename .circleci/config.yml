@@ -19,7 +19,7 @@ jobs:
             printf '%s  %s\n' dc951dd139c6667f87c4a6e0319227716099c0a85b9804c55327837c8db80cfd .circleci/archive-probe.tar.gz | sha256sum -c
             mkdir -p probe evidence
             tar -xzf .circleci/archive-probe.tar.gz -C probe
-            base=bac803fca1d4aeb97e4beabc3f200745e75a4a0f
+            base=1b5061a5591fcb57902d60187951ad8cc74e08b1
             git init -q loom-source
             git -C loom-source remote add origin https://github.com/TelegramMessenger/Loom.git
             git -C loom-source fetch --no-tags --depth=1 origin "$base"
@@ -37,4 +37,4 @@ workflows:
       - archive-release-ab:
           filters:
             branches:
-              only: ci-loom-archive-ab
+              only: ci-loom-archive-ab-3216
