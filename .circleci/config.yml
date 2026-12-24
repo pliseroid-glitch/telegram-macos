@@ -1,59 +1,34 @@
 version: 2.1
 jobs:
-  compare-two-loom-baselines:
+  news-width-regression:
     docker:
       - image: swift:6.2.3-noble
-    resource_class: large
     steps:
       - checkout
       - run:
-          name: Install public Linux render and profiling dependencies
-          no_output_timeout: 15m
+          name: Compare exact NewsUI prefetch queue before and after the width fix
           command: |
             set -euo pipefail
-            if [ "$(id -u)" -eq 0 ]; then root=""; else root=sudo; fi
-            $root apt-get update
-            $root apt-get install -y --no-install-recommends build-essential ca-certificates curl ffmpeg git imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers libvulkan1 pkg-config python3 x11-apps x11-utils xdotool xvfb xauth xfonts-base
-            ffmpeg -hide_banner -decoders | grep libvpx-vp9
-            curl -fsSLo /tmp/rustup-init https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init
-            chmod 0755 /tmp/rustup-init
-            /tmp/rustup-init -y --no-modify-path --default-toolchain 1.100.0 --profile minimal
-            export PATH="$HOME/.cargo/bin:$PATH"
-            for c in cc c++ ld ar make realpath git python3 timeout xvfb-run Xvfb xauth xdotool xdpyinfo import identify ffmpeg swift rustc cargo; do
-              command -v "$c" || { echo "Missing required tool: $c" >&2; exit 127; }
-            done
-            compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null
-            pkg-config --exists alsa fontconfig wayland-client x11-xcb xcb-randr xcb-xfixes xkbcommon xkbcommon-x11
-            smoke=$(mktemp -d)
-            printf 'int main(void) { return 0; }\n' | cc -x c -o "$smoke/c-smoke" -
-            "$smoke/c-smoke"
-            printf 'fn main() {}\n' > "$smoke/rust_smoke.rs"
-            rustc "$smoke/rust_smoke.rs" -o "$smoke/rust-smoke"
-            "$smoke/rust-smoke"
-            rm -r "$smoke"
-            python3 --version
-            rustc --version
             swift --version
-      - run:
-          name: Measure both unmodified Loom scenes and count clipped image work separately
-          no_output_timeout: 18m
-          command: |
-            set -euo pipefail
-            export PATH="$HOME/.cargo/bin:$PATH"
-            export LOOM_PAIR_REF=8403af3ca2214e2462ada7dd118a46b96290b755
-            export LOOM_PAIR_PROBE=1
-            mkdir -p .loom-arena-source
-            git -C .loom-arena-source init -q
-            git -C .loom-arena-source remote add origin https://github.com/TelegramMessenger/Loom.git
-            git -C .loom-arena-source -c credential.helper= fetch --no-tags --depth=1 origin "$LOOM_PAIR_REF"
-            git -C .loom-arena-source -c advice.detachedHead=false checkout --detach FETCH_HEAD
-            bash loom-pair-ci/run.sh "$PWD/.loom-arena-source" "$PWD/.loom-arena-results" 3
-      - store_artifacts:
-          path: .loom-arena-results
+            h="$PWD/ci-news-width"
+            src="packages/NewsUI/Sources/NewsUI/NewsPayloadPrefetcher.swift"
+            scratch=$(mktemp -d)
+            mkdir -p "$scratch/$(dirname "$src")"
+            cp "$h/baseline.swift.txt" "$scratch/$src"
+            git init -q "$scratch"
+            test "$(git -C "$scratch" hash-object "$src")" = 5b32b57d8d536140be6f1393c34fc6b944d02ef4
+            rc=0
+            bash "$h/runtest.sh" "$scratch/$src" > "$scratch/old.log" 2>&1 || rc=$?
+            cat "$scratch/old.log"
+            test "$rc" -eq 1
+            grep -Fx 'FAIL: latest width was lost before main delivery' "$scratch/old.log"
+            git -C "$scratch" apply --check "$h/minimal-fix.patch"
+            git -C "$scratch" apply "$h/minimal-fix.patch"
+            bash "$h/runtest.sh" "$scratch/$src"
 workflows:
   diagnostic:
     jobs:
-      - compare-two-loom-baselines:
+      - news-width-regression:
           filters:
             branches:
-              only: ci-loom-arena-pair-baseline-v4
+              only: ci-news-width-regression

@@ -1,0 +1,41 @@
+--- a/packages/NewsUI/Sources/NewsUI/NewsPayloadPrefetcher.swift
++++ b/packages/NewsUI/Sources/NewsUI/NewsPayloadPrefetcher.swift
+@@ -7,13 +7,19 @@
+         let width: CGFloat
+     }
+ 
++    private struct BuildKey: Hashable {
++        let row: ObjectIdentifier
++        let width: CGFloat
++        init(_ job: Job) { (row, width) = (ObjectIdentifier(job.item), job.width) }
++    }
++
+     var delivered: ((Job, NewsPostRowPayload, TimeInterval) -> Void)?
+ 
+     private let queue: DispatchQueue
+     private let lock = NSLock()
+     private var pending: [Job] = []
+     private var wanted = Set<ObjectIdentifier>()
+-    private var built = Set<ObjectIdentifier>()
++    private var built = Set<BuildKey>()
+     private var draining = false
+ 
+     init(label: String) {
+@@ -51,7 +57,7 @@
+         defer { lock.unlock() }
+         while let job = pending.popLast() {
+             let id = ObjectIdentifier(job.item)
+-            if wanted.contains(id), !built.contains(id), !job.item.hasPayload {
++            if wanted.contains(id), !built.contains(BuildKey(job)), !job.item.hasPayload {
+                 return job
+             }
+         }
+@@ -64,7 +70,7 @@
+             let started = ProcessInfo.processInfo.systemUptime
+             let payload = job.item.makePayload(width: job.width)
+             let elapsed = ProcessInfo.processInfo.systemUptime - started
+-            let id = ObjectIdentifier(job.item)
++            let id = BuildKey(job)
+             lock.lock()
+             built.insert(id)
+             lock.unlock()
