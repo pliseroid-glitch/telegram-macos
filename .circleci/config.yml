@@ -1,13 +1,13 @@
 version: 2.1
 jobs:
-  compare-gif-lints:
+  verify-gif-draft:
     docker:
       - image: swift:6.2.3-noble
     resource_class: large
     steps:
       - checkout
       - run:
-          name: Compare repository lints on clean loom and the GIF-only patch
+          name: Compare exact draft to its base and run EntertainmentUI tests
           no_output_timeout: 8m
           command: |
             set -euo pipefail
@@ -16,16 +16,19 @@ jobs:
               $root apt-get update
               $root apt-get install -y --no-install-recommends python3
             fi
-            command -v python3
-            ci="$PWD"
-            out="$ci/gif-lint-results"
+            base=f8ba0b3be5caec08441b53156965b5c44d934827
+            head=8a67a390c97ad24268449cdc25aa53b2903f54a5
+            out="$PWD/gif-rebased-results"
             mkdir -p "$out"
-            git init -q "$ci/loom"
-            cd "$ci/loom"
-            git remote add origin https://github.com/TelegramMessenger/telegram-macos.git
-            git fetch --no-tags --depth=1 --filter=blob:none origin 6d8a6e27a20a6b5a9a438841491f711103f32881
-            git checkout --detach FETCH_HEAD
-            test "$(git rev-parse HEAD)" = 6d8a6e27a20a6b5a9a438841491f711103f32881
+            git init -q verify
+            cd verify
+            git remote add origin https://github.com/pliseroid-glitch/telegram-macos.git
+            git fetch --no-tags --depth=2 --filter=blob:none origin "$head"
+            test "$(git rev-parse "$head^")" = "$base"
+            git --no-pager diff --check "$base" "$head"
+            count_sources() {
+              find packages/EntertainmentUI -type f -name '*.swift' ! -path '*/Tests/*' -print0 | xargs -0 cat | wc -l
+            }
             run_lints() {
               local stage="$1" tool rc
               for tool in lint-swift-size lint-deps lint-platform lint-portable; do
@@ -35,18 +38,28 @@ jobs:
                 tail -25 "$out/$stage-$tool.log"
               done
             }
+            git checkout --detach "$base"
+            before=$(count_sources)
             run_lints baseline
-            git apply --check "$ci/ci-2846-gif-picker-state.patch"
-            git apply "$ci/ci-2846-gif-picker-state.patch"
-            git --no-pager diff --check
+            git checkout --detach "$head"
+            after=$(count_sources)
+            echo "Production Swift including manifest: before=$before after=$after"
+            test "$after" -le "$before"
             run_lints candidate
-            awk '$1 == "candidate" && $3 != 0 { bad=1 } END { exit bad }' "$out/status.txt"
+            swift --version
+            swift test --package-path packages/EntertainmentUI -j 2 2>&1 | tee "$out/swift-test.log"
+            grep -q 'GifPickerStateTests.*passed' "$out/swift-test.log"
+            swiftc -frontend -parse packages/EntertainmentUI/Sources/EntertainmentUI/PickerMediaSession.swift
+            echo "Native adapter parsed (not typechecked or built)"
+            for tool in lint-deps lint-platform lint-portable; do
+              diff -u "$out/baseline-$tool.log" "$out/candidate-$tool.log"
+            done
       - store_artifacts:
-          path: gif-lint-results
+          path: gif-rebased-results
 workflows:
   diagnostic:
     jobs:
-      - compare-gif-lints:
+      - verify-gif-draft:
           filters:
             branches:
-              only: ci-2846-gif-picker-lints
+              only: ci-2846-gif-rebased
