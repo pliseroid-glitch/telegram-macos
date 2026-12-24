@@ -13,16 +13,24 @@ jobs:
             set -euo pipefail
             if [ "$(id -u)" -eq 0 ]; then root=""; else root=sudo; fi
             $root apt-get update
-            $root apt-get install -y --no-install-recommends ca-certificates curl ffmpeg git imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers libvulkan1 pkg-config python3 x11-apps x11-utils xdotool xvfb xauth xfonts-base
+            $root apt-get install -y --no-install-recommends build-essential ca-certificates curl ffmpeg git imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers libvulkan1 pkg-config python3 x11-apps x11-utils xdotool xvfb xauth xfonts-base
             ffmpeg -hide_banner -decoders | grep libvpx-vp9
             curl -fsSLo /tmp/rustup-init https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init
             chmod 0755 /tmp/rustup-init
             /tmp/rustup-init -y --no-modify-path --default-toolchain 1.100.0 --profile minimal
             export PATH="$HOME/.cargo/bin:$PATH"
-            for c in realpath git python3 timeout xvfb-run Xvfb xauth xdotool xdpyinfo import identify ffmpeg swift rustc cargo; do
+            for c in cc c++ ld ar make realpath git python3 timeout xvfb-run Xvfb xauth xdotool xdpyinfo import identify ffmpeg swift rustc cargo; do
               command -v "$c" || { echo "Missing required tool: $c" >&2; exit 127; }
             done
             compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null
+            pkg-config --exists alsa fontconfig wayland-client x11-xcb xcb-randr xcb-xfixes xkbcommon xkbcommon-x11
+            smoke=$(mktemp -d)
+            printf 'int main(void) { return 0; }\n' | cc -x c -o "$smoke/c-smoke" -
+            "$smoke/c-smoke"
+            printf 'fn main() {}\n' > "$smoke/rust_smoke.rs"
+            rustc "$smoke/rust_smoke.rs" -o "$smoke/rust-smoke"
+            "$smoke/rust-smoke"
+            rm -r "$smoke"
             python3 --version
             rustc --version
             swift --version
@@ -48,4 +56,4 @@ workflows:
       - compare-two-loom-baselines:
           filters:
             branches:
-              only: ci-loom-arena-pair-baseline-v3
+              only: ci-loom-arena-pair-baseline-v4
