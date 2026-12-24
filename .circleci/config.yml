@@ -1,13 +1,13 @@
 version: 2.1
 jobs:
-  verify-gif-draft:
+  verify-story-reactions:
     docker:
       - image: swift:6.2.3-noble
     resource_class: large
     steps:
       - checkout
       - run:
-          name: Compare exact draft to its base and run EntertainmentUI tests
+          name: Run StoryViewerPolicy and compare lint findings with its base
           no_output_timeout: 8m
           command: |
             set -euo pipefail
@@ -16,9 +16,9 @@ jobs:
               $root apt-get update
               $root apt-get install -y --no-install-recommends python3
             fi
-            base=f8ba0b3be5caec08441b53156965b5c44d934827
-            head=8a67a390c97ad24268449cdc25aa53b2903f54a5
-            out="$PWD/gif-rebased-results"
+            base=fc64d2a436b71ab8046d280f3b74aeabc06ee7a7
+            head=fd49696bbac30c8fc0dbce3d7dc6716f9fb82342
+            out="$PWD/story-results"
             mkdir -p "$out"
             git init -q verify
             cd verify
@@ -26,40 +26,56 @@ jobs:
             git fetch --no-tags --depth=2 --filter=blob:none origin "$head"
             test "$(git rev-parse "$head^")" = "$base"
             git --no-pager diff --check "$base" "$head"
-            count_sources() {
-              find packages/EntertainmentUI -type f -name '*.swift' ! -path '*/Tests/*' -print0 | xargs -0 cat | wc -l
-            }
             run_lints() {
               local stage="$1" tool rc
-              for tool in lint-swift-size lint-deps lint-platform lint-portable; do
+              local -a extra
+              for tool in lint-swift-size lint-deps lint-platform lint-portable lint-libraries lint-skin-coverage lint-skin-branches lint-native-ui lint-screen-registrations; do
                 rc=0
-                timeout 120 python3 -B "tools/$tool" --ci > "$out/$stage-$tool.log" 2>&1 || rc=$?
+                extra=()
+                if [ "$tool" = lint-native-ui ]; then extra=(--base "$base"); fi
+                timeout 120 python3 -B "tools/$tool" --ci "${extra[@]}" > "$out/$stage-$tool.log" 2>&1 || rc=$?
                 printf '%s %s %s\n' "$stage" "$tool" "$rc" | tee -a "$out/status.txt"
-                tail -25 "$out/$stage-$tool.log"
+                if [ "$rc" -gt 1 ]; then tail -80 "$out/$stage-$tool.log"; return "$rc"; fi
               done
             }
             git checkout --detach "$base"
-            before=$(count_sources)
+            git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom tools/agent-harness
             run_lints baseline
             git checkout --detach "$head"
-            after=$(count_sources)
-            echo "Production Swift including manifest: before=$before after=$after"
-            test "$after" -le "$before"
             run_lints candidate
+            git --no-pager diff --numstat "$base" "$head"
             swift --version
-            swift test --package-path packages/EntertainmentUI -j 2 2>&1 | tee "$out/swift-test.log"
-            grep -q 'GifPickerStateTests.*passed' "$out/swift-test.log"
-            swiftc -frontend -parse packages/EntertainmentUI/Sources/EntertainmentUI/PickerMediaSession.swift
-            echo "Native adapter parsed (not typechecked or built)"
-            for tool in lint-deps lint-platform lint-portable; do
-              diff -u "$out/baseline-$tool.log" "$out/candidate-$tool.log"
-            done
+            python3 -B tools/test-linux-parsers StoryViewerPolicyTests 2>&1 | tee "$out/swift-test.log"
+            swiftc -frontend -parse packages/StoriesUI/Sources/StoriesUI/StoryViewerSurface.swift packages/StoriesUI/Sources/StoriesUI/StoryInputBar.swift
+            echo "Native integration syntax parsed, not typechecked or built"
+            python3 - "$out" <<'PY'
+            import pathlib, re, sys
+            folder = pathlib.Path(sys.argv[1])
+            status = {(s,t): int(rc) for s,t,rc in (line.split() for line in (folder / "status.txt").read_text().splitlines())}
+            def findings(path):
+                return {
+                    re.sub(r":\d+(?::\d+)?:", ":", re.sub(r"\bin \d+(?:\.\d+)? s\b", "", line)).strip()
+                    for line in path.read_text().splitlines() if not line.startswith("lint-deps:") and line.strip()
+                }
+            bad = False
+            for stage, tool in status:
+                if stage != "candidate" or not status[stage, tool] or tool == "lint-swift-size":
+                    continue
+                new = findings(folder / f"candidate-{tool}.log")
+                old = findings(folder / f"baseline-{tool}.log") if status["baseline", tool] else set()
+                if new - old or not old:
+                    bad = True
+                    print(f"{tool}: new diagnostics:", *sorted(new - old), sep="\n", flush=True)
+                else:
+                    print(f"{tool}: inherited diagnostics only", flush=True)
+            sys.exit(bad)
+            PY
       - store_artifacts:
-          path: gif-rebased-results
+          path: story-results
 workflows:
   diagnostic:
     jobs:
-      - verify-gif-draft:
+      - verify-story-reactions:
           filters:
             branches:
-              only: ci-2846-gif-rebased
+              only: ci-2946-story-reaction-policy
