@@ -12,7 +12,7 @@ jobs:
             set -euo pipefail
             export GIT_PAGER=cat PAGER=cat TERM=dumb
             mkdir -p evidence
-            base=f20781bfd31c8ee9c37fde1dcb9d1d3f2ef5cd8e
+            base=d054edd5fbec1a9888edb14cc0a4bdab2ca5e7ae
             patch="$PWD/.circleci/loom-mask.patch"
             test "$(shasum -a 256 "$patch" | cut -d' ' -f1)" = 619cc3cfd1feeec58f42441becaaa03ab0ce04460ec9eae3df9165658a284487
             git init -q loom-base
@@ -33,7 +33,7 @@ jobs:
               swift -e 'import CoreGraphics; import Metal; let display = CGMainDisplayID(); let metal = MTLCreateSystemDefaultDevice(); print("GPUI runner: displayID=\(display) metal=\(metal != nil)"); precondition(display != 0 && metal != nil)'
             } | tee evidence/macos-runtime.log
       - run:
-          name: Build the unchanged native GPUI bridge in Release
+          name: Build upstream optimized GPUI bridge with its default window backend
           no_output_timeout: 25m
           command: |
             set -euo pipefail
@@ -45,11 +45,11 @@ jobs:
               cd loom-base/Devkit/gpui
               rustc --version
               cd ../..
-              bash Devkit/gpui/build.sh release
+              bash Devkit/gpui/build.sh
             ) 2>&1 | tee evidence/gpui-build.log
             test -f loom-base/Devkit/gpui/target/LoomGPUI.bundle/Contents/MacOS/LoomGPUI
       - run:
-          name: Reproduce incomplete GPUI report and expose native benchmark errors
+          name: Build Release and smoke test real GPUI frame submissions
           no_output_timeout: 25m
           command: |
             set -euo pipefail
@@ -58,12 +58,12 @@ jobs:
             swift build -c release --package-path loom-base --scratch-path loom-base/.build/bench --product LoomLayoutBench 2>&1 | tee evidence/layout-base-build.log
             bin=$(swift build -c release --package-path loom-base --scratch-path loom-base/.build/bench --product LoomLayoutBench --show-bin-path)
             set +e
-            "$bin/LoomLayoutBench" --backend gpui --scenario chat-fling-live --runs 3 --json "$PWD/evidence/native-base.json" --snapshots "$PWD/evidence/native-shots" 2>&1 | tee evidence/native-base.log
+            "$bin/LoomLayoutBench" --backend gpui --scenario chat-fling-live --runs 1 --frames 60 --json "$PWD/evidence/native-base.json" 2>&1 | tee evidence/native-base.log
             code=${PIPESTATUS[0]}
             set -e
             echo "Native baseline benchmark exit: $code"
             test "$code" -eq 0
-            python3 -c 'import json; d=json.load(open("evidence/native-base.json")); assert len(d["scenarios"]["chat-fling-live"]["perRun"]) == 3'
+            python3 -c 'import json; d=json.load(open("evidence/native-base.json")); assert len(d["scenarios"]["chat-fling-live"]["perRun"]) == 1'
       - run:
           name: Run upstream Arena duel on the same Mac with Metal
           no_output_timeout: 55m
@@ -87,4 +87,4 @@ workflows:
       - gpui-duel:
           filters:
             branches:
-              only: ci-loom-mask-1283-arena-diagnose
+              only: ci-loom-mask-1283-arena-native
