@@ -1,45 +1,52 @@
 version: 2.1
 jobs:
-  gif-picker-rules:
+  compare-gif-lints:
     docker:
       - image: swift:6.2.3-noble
+    resource_class: large
     steps:
       - checkout
       - run:
-          name: Verify the shared GIF picker rules on Swift 6.2.3 Linux
+          name: Compare repository lints on clean loom and the GIF-only patch
+          no_output_timeout: 8m
           command: |
             set -euo pipefail
-            export GIT_TERMINAL_PROMPT=0
-            d="$PWD/upstream-gif"
-            p="$PWD/ci-2846-gif-picker-state.patch"
-            git init -q "$d"
-            git -C "$d" sparse-checkout init --cone
-            git -C "$d" sparse-checkout set packages/EntertainmentUI
-            git -C "$d" remote add origin https://github.com/TelegramMessenger/telegram-macos.git
-            git -C "$d" fetch --no-tags --depth=1 --filter=blob:none origin 213c3bfc01bd17684d5cb8b7876dd77d18fea40d
-            git -C "$d" checkout --detach FETCH_HEAD
-            test "$(git -C "$d" rev-parse HEAD)" = 213c3bfc01bd17684d5cb8b7876dd77d18fea40d
-            swift --version
-            swift package --package-path "$d/packages/EntertainmentUI" describe > /tmp/gif-before.txt
-            ! grep -Fx '    Name: GifPickerState' /tmp/gif-before.txt
-            count_sources() {
-              find "$d/packages/EntertainmentUI" -type f -name '*.swift' ! -path '*/Tests/*' -print0 | xargs -0 cat | wc -l
+            if ! command -v python3 >/dev/null; then
+              root=""; if [ "$(id -u)" -ne 0 ]; then root=sudo; fi
+              $root apt-get update
+              $root apt-get install -y --no-install-recommends python3
+            fi
+            command -v python3
+            ci="$PWD"
+            out="$ci/gif-lint-results"
+            mkdir -p "$out"
+            git init -q "$ci/loom"
+            cd "$ci/loom"
+            git remote add origin https://github.com/TelegramMessenger/telegram-macos.git
+            git fetch --no-tags --depth=1 --filter=blob:none origin 6d8a6e27a20a6b5a9a438841491f711103f32881
+            git checkout --detach FETCH_HEAD
+            test "$(git rev-parse HEAD)" = 6d8a6e27a20a6b5a9a438841491f711103f32881
+            run_lints() {
+              local stage="$1" tool rc
+              for tool in lint-swift-size lint-deps lint-platform lint-portable; do
+                rc=0
+                timeout 120 python3 -B "tools/$tool" --ci > "$out/$stage-$tool.log" 2>&1 || rc=$?
+                printf '%s %s %s\n' "$stage" "$tool" "$rc" | tee -a "$out/status.txt"
+                tail -25 "$out/$stage-$tool.log"
+              done
             }
-            before=$(count_sources)
-            git -C "$d" apply --check "$p"
-            git -C "$d" apply "$p"
-            after=$(count_sources)
-            printf 'EntertainmentUI Swift sources (including manifest): before=%s after=%s\n' "$before" "$after"
-            test "$after" -le "$before"
-            git -C "$d" --no-pager diff --check
-            swift package --package-path "$d/packages/EntertainmentUI" describe > /tmp/gif-after.txt
-            grep -Fx '    Name: GifPickerState' /tmp/gif-after.txt
-            swift test --package-path "$d/packages/EntertainmentUI" -j 2
-            swiftc -frontend -parse "$d/packages/EntertainmentUI/Sources/EntertainmentUI/PickerMediaSession.swift"
+            run_lints baseline
+            git apply --check "$ci/ci-2846-gif-picker-state.patch"
+            git apply "$ci/ci-2846-gif-picker-state.patch"
+            git --no-pager diff --check
+            run_lints candidate
+            awk '$1 == "candidate" && $3 != 0 { bad=1 } END { exit bad }' "$out/status.txt"
+      - store_artifacts:
+          path: gif-lint-results
 workflows:
   diagnostic:
     jobs:
-      - gif-picker-rules:
+      - compare-gif-lints:
           filters:
             branches:
-              only: ci-2846-gif-picker-state-v2
+              only: ci-2846-gif-picker-lints
