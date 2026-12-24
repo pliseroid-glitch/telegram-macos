@@ -1,0 +1,320 @@
+diff --git a/packages/EntertainmentUI/Package.swift b/packages/EntertainmentUI/Package.swift
+--- a/packages/EntertainmentUI/Package.swift
++++ b/packages/EntertainmentUI/Package.swift
+@@ -1,6 +1,11 @@
+ // swift-tools-version:5.9
+ 
+ import PackageDescription
++
++let gifPickerTargets: [Target] = [
++    .target(name: "GifPickerState"),
++    .testTarget(name: "GifPickerStateTests", dependencies: ["GifPickerState"]),
++]
+ 
+ #if os(macOS)
+ let portableOnly = Context.environment["LOOM_PORTABLE"] == "1"
+@@ -27,7 +32,7 @@
+         .testTarget(name: "PickerHitTestTests", dependencies: ["PickerHitTest"]),
+         .target(name: "EntertainmentUI", dependencies: [
+             "PickerHitTest", "LoomTelegram", "LoomTelegramAPI", "AppAnalytics", "SharedCore", "TelegramTheme",
+-            "TelegramContext", "TelegramUtils", "LottiePlayer", "TelegramMedia", "InlineStickerLayer", "InputDataUI",
++            "GifPickerState", "TelegramContext", "TelegramUtils", "LottiePlayer", "TelegramMedia", "InlineStickerLayer", "InputDataUI",
+             "FeatureNavigation", "ChatModeTypes", .product(name: "ChatPermissions", package: "ChatModeTypes"),
+             .product(name: "LoomCore", package: "Loom"), .product(name: "LoomUI", package: "Loom"), .product(name: "InputView", package: "InputView"), .product(name: "LoomAppKit", package: "LoomAppKit"),
+         ], exclude: ["Loom"], plugins: [.plugin(name: "LoomScreensPlugin", package: "LoomTelegram")]),
+@@ -42,3 +47,5 @@
+     .testTarget(name: "PickerHitTestTests", dependencies: ["PickerHitTest"]),
+ ])
+ }
++
++package.targets += gifPickerTargets
+diff --git a/packages/EntertainmentUI/Sources/EntertainmentUI/PickerMediaSession.swift b/packages/EntertainmentUI/Sources/EntertainmentUI/PickerMediaSession.swift
+--- a/packages/EntertainmentUI/Sources/EntertainmentUI/PickerMediaSession.swift
++++ b/packages/EntertainmentUI/Sources/EntertainmentUI/PickerMediaSession.swift
+@@ -1,6 +1,7 @@
+ import ChatModeTypes
+ import ChatPermissions
+ import Foundation
++import GifPickerState
+ import InputDataUI
+ import LoomCore
+ import LoomUI
+@@ -14,10 +15,7 @@
+     private let context: any AccountContextProtocol
+     private let chat: StickersPanelChat
+     private let lifecycle = EmojiesDataLifecycle()
+-    private var requests = DisposableDict<String>()
+-    private var feeds: [String: [String: TelegramMediaFile]] = [:]
+-    private var menu: (String, TelegramMediaFile)?
+-    private var drag: (String, TelegramMediaFile)?
++    private let mediaState = GifPickerMediaState<TelegramMediaFile>()
+ 
+     public init?(_ arguments: LoomScreenArguments) {
+         guard let context = arguments.context, let chat: StickersPanelChat = arguments.native("chat") else { return nil }
+@@ -25,56 +23,31 @@
+     }
+ 
+     deinit {
+-        requests.dispose()
++        mediaState.cancelRequests()
+         lifecycle.invalidate()
+     }
+ 
+     public var binding: ((String) -> TelegramMediaFile?, (String, [String: TelegramMediaFile], Bool) -> Void, (String, Disposable?) -> Void, () -> (Int32, Bool)?) {
+-        (file, { [weak self] key, files, replace in
+-            if replace { self?.feeds[key] = files }
+-            else { self?.feeds[key, default: [:]].merge(files) { _, new in new } }
+-        }, request, { [weak chat] in
++        (file, { [weak self] in self?.mediaState.bind($0, $1, $2) }, request, { [weak chat] in
+             guard let interaction = chat?.chatInteraction else { return nil }
+             return bannedPermission(from: interaction.presentationPeer, for: .banSendGifs, cachedData: interaction.presentationCachedData)
+         })
+     }
+ 
+-    private func request(_ key: String, _ task: Disposable?) {
+-        if key.isEmpty {
+-            requests.dispose()
+-            requests = DisposableDict()
+-        } else {
+-            requests.set(task, forKey: key)
+-            if task == nil { feeds[key] = nil }
+-        }
+-    }
+-
+-    private func file(_ id: String) -> TelegramMediaFile? {
+-        for files in feeds.values {
+-            if let file = files[id] { return file }
+-        }
+-        if menu?.0 == id { return menu?.1 }
+-        return drag?.0 == id ? drag?.1 : nil
+-    }
+-
+-    private func media(_ name: String) -> TelegramMediaFile? {
+-        name.hasPrefix("gif:") ? file(String(name.dropFirst(4))) : nil
+-    }
++    private func request(_ key: String, _ task: Disposable?) { mediaState.request(key, task.map { disposable in { disposable.dispose() } }) }
++    private func file(_ id: String) -> TelegramMediaFile? { mediaState.file(id) }
+ 
+     public func bind(_ screen: inout LoomScreenConfiguration) {
+         screen.media = { [weak self] element, _ in
+             guard let self else { return nil }
+-            return media(element.style.image).map { AnimationPlayback(context: self.context, file: $0) }
++            return mediaState.media(element.style.image).map { AnimationPlayback(context: self.context, file: $0) }
+         }
+     }
+ 
+     public func attach(_ screen: LoomScreenController) {
+         screen._frameRect = NSMakeRect(0, 0, 350, 350)
+         lifecycle.attach(release: { [weak self, weak screen] in
+-            self?.request("", nil)
+-            self?.feeds.removeAll()
+-            self?.menu = nil
+-            self?.drag = nil
++            self?.mediaState.release()
+             screen?.set("released", true)
+         }, rebuild: { [weak self, weak screen] in
+             screen?.set("released", false)
+@@ -87,8 +60,8 @@
+             case "visibility": lifecycle.visibility(id)
+             case "retainMedia":
+                 let retained = Set(args.first?.asList?.map(\.text) ?? [])
+-                feeds = feeds.filter { retained.contains($0.key) }
+-            case "pinMenu": menu = file(id).map { (id, $0) }
++                mediaState.retainFeeds(retained)
++            case "pinMenu": mediaState.pinMenu(id)
+             case "closePicker": chat.interactions?.close()
+             case "scrollToTop": screen.pageScrollToTop(animated: true, completion: { _ in })
+             case "sendMedia":
+@@ -114,12 +87,12 @@
+                 if let file = file(id) { saveAs(file, account: context.account) }
+             case "peek":
+                 guard let window = screen.window else { return }
+-                let preview = PickerPressPreview(view: view, picker: .gif) { [weak self] in self?.media($0) }
++                let preview = PickerPressPreview(view: view, picker: .gif) { [weak self] in self?.mediaState.media($0) }
+                 startModalPreviewHandle(preview, window: window, context: context)
+             case "dragMedia":
+                 guard args.count == 2, let file = file(id), let dragItem = chat.interactions?.dragItem, let window = view.window else { return }
+                 let point = window.mouseLocationOutsideOfEventStream, ended = args[1].isTruthy
+-                drag = ended ? nil : (id, file)
++                mediaState.pinDrag(id, file, ended: ended)
+                 dragItem(.file(file), nil, ended ? .ended(point) : .moved(point))
+             default: break
+             }
+diff --git a/packages/EntertainmentUI/Sources/GifPickerState/GifPickerMediaState.swift b/packages/EntertainmentUI/Sources/GifPickerState/GifPickerMediaState.swift
+new file mode 100644
+--- /dev/null
++++ b/packages/EntertainmentUI/Sources/GifPickerState/GifPickerMediaState.swift
+@@ -0,0 +1,64 @@
++/// Owns the feed files and outstanding searches of one GIF picker.
++/// Like the picker callbacks, access is serialized by the host.
++package final class GifPickerMediaState<Media> {
++    private var requests: [String: () -> Void] = [:]
++    private var clearingRequests = false
++    private var feeds: [String: [String: Media]] = [:]
++    private var menu: (String, Media)?
++    private var drag: (String, Media)?
++
++    package init() {}
++    deinit { cancelRequests() }
++
++    package func bind(_ key: String, _ files: [String: Media], _ replace: Bool) {
++        if replace { feeds[key] = files }
++        else { feeds[key, default: [:]].merge(files) { _, new in new } }
++    }
++
++    package func request(_ key: String, _ cancel: (() -> Void)?) {
++        if key.isEmpty { cancelRequests(); return }
++        if clearingRequests {
++            cancel?()
++        } else {
++            let previous = requests[key]
++            requests[key] = cancel
++            previous?()
++        }
++        if cancel == nil { feeds[key] = nil }
++    }
++
++    package func cancelRequests() {
++        guard !clearingRequests else { return }
++        clearingRequests = true
++        let pending = requests
++        requests.removeAll()
++        for cancel in pending.values { cancel() }
++        clearingRequests = false
++    }
++
++    package func release() {
++        cancelRequests()
++        feeds.removeAll()
++        menu = nil
++        drag = nil
++    }
++
++    package func file(_ id: String) -> Media? {
++        for files in feeds.values {
++            if let file = files[id] { return file }
++        }
++        if menu?.0 == id { return menu?.1 }
++        return drag?.0 == id ? drag?.1 : nil
++    }
++
++    package func media(_ name: String) -> Media? {
++        name.hasPrefix("gif:") ? file(String(name.dropFirst(4))) : nil
++    }
++
++    package func retainFeeds(_ keys: Set<String>) {
++        feeds = feeds.filter { keys.contains($0.key) }
++    }
++
++    package func pinMenu(_ id: String) { menu = file(id).map { (id, $0) } }
++    package func pinDrag(_ id: String, _ file: Media, ended: Bool) { drag = ended ? nil : (id, file) }
++}
+diff --git a/packages/EntertainmentUI/Tests/GifPickerStateTests/GifPickerStateTests.swift b/packages/EntertainmentUI/Tests/GifPickerStateTests/GifPickerStateTests.swift
+new file mode 100644
+--- /dev/null
++++ b/packages/EntertainmentUI/Tests/GifPickerStateTests/GifPickerStateTests.swift
+@@ -0,0 +1,104 @@
++import GifPickerState
++import XCTest
++
++final class GifPickerStateTests: XCTestCase {
++    func testFirstPageReplacesAndNextPageMergesByMediaID() {
++        let picker = GifPickerMediaState<String>()
++        picker.bind("recent", ["saved": "saved-file"], true)
++        picker.bind("search", ["a": "original", "gone": "previous-page"], true)
++        picker.bind("search", ["a": "replacement", "b": "second-page"], false)
++        XCTAssertEqual(picker.file("a"), "replacement")
++        XCTAssertEqual(picker.file("gone"), "previous-page")
++        XCTAssertEqual(picker.media("gif:b"), "second-page")
++        XCTAssertNil(picker.media("sticker:b"))
++        XCTAssertNil(picker.media("b"))
++        picker.bind("search", ["fresh": "new-query"], true)
++        XCTAssertNil(picker.file("gone"))
++        XCTAssertNil(picker.file("a"))
++        XCTAssertNil(picker.file("b"))
++        XCTAssertEqual(picker.file("fresh"), "new-query")
++        XCTAssertEqual(picker.file("saved"), "saved-file")
++    }
++
++    func testReplacingAndCancellingSearchDisposesOnlyThatRequest() {
++        let picker = GifPickerMediaState<String>()
++        var cancelled: [String] = []
++        picker.bind("search", ["a": "search-result"], true)
++        picker.bind("trending", ["b": "trending-result"], true)
++        picker.request("trending", { cancelled.append("trending") })
++        picker.request("search", { cancelled.append("first") })
++        picker.request("search", { cancelled.append("second") })
++        XCTAssertEqual(cancelled, ["first"])
++        XCTAssertEqual(picker.file("a"), "search-result")
++        picker.request("search", nil)
++        picker.request("search", nil)
++        XCTAssertEqual(cancelled, ["first", "second"])
++        XCTAssertNil(picker.file("a"))
++        XCTAssertEqual(picker.file("b"), "trending-result")
++        picker.request("", nil)
++        picker.request("", nil)
++        XCTAssertEqual(cancelled, ["first", "second", "trending"])
++        XCTAssertEqual(picker.file("b"), "trending-result")
++    }
++
++    func testPrunedFeedsKeepMenuAndDragFilesAliveUntilUnpinned() {
++        let picker = GifPickerMediaState<String>()
++        picker.bind("recent", ["saved": "saved-file"], true)
++        picker.bind("trending", ["other": "unpinned", "a": "menu-file", "b": "drag-file"], true)
++        picker.pinMenu("a")
++        picker.pinDrag("b", "drag-file", ended: false)
++        picker.retainFeeds(["recent"])
++        XCTAssertEqual(picker.file("saved"), "saved-file")
++        XCTAssertEqual(picker.file("a"), "menu-file")
++        XCTAssertEqual(picker.media("gif:b"), "drag-file")
++        XCTAssertNil(picker.file("other"))
++        picker.pinMenu("not-cached")
++        picker.pinDrag("b", "drag-file", ended: true)
++        XCTAssertNil(picker.file("a"))
++        XCTAssertNil(picker.file("b"))
++    }
++
++    func testReleaseCancelsAndClearsEverythingThenAllowsReopen() {
++        let picker = GifPickerMediaState<String>()
++        var cancelled: [String] = []
++        picker.bind("recent", ["saved": "saved-file"], true)
++        picker.bind("search", ["hit": "search-file"], true)
++        picker.pinMenu("hit")
++        picker.pinDrag("saved", "saved-file", ended: false)
++        picker.request("search", { cancelled.append("search") })
++        picker.release()
++        picker.release()
++        XCTAssertEqual(cancelled, ["search"])
++        XCTAssertNil(picker.file("hit"))
++        XCTAssertNil(picker.file("saved"))
++        picker.request("search", { cancelled.append("reopened") })
++        picker.bind("search", ["next": "reopened-file"], true)
++        XCTAssertEqual(picker.file("next"), "reopened-file")
++        picker.release()
++        XCTAssertEqual(cancelled, ["search", "reopened"])
++    }
++
++    func testBulkCancellationDisposesReentrantRequestsImmediately() {
++        let picker = GifPickerMediaState<String>()
++        var cancelled: [String] = []
++        picker.request("trending", { [weak picker] in
++            cancelled.append("trending")
++            picker?.request("search", { cancelled.append("reentrant") })
++        })
++        picker.request("", nil)
++        XCTAssertEqual(cancelled, ["trending", "reentrant"])
++        picker.request("", nil)
++        XCTAssertEqual(cancelled, ["trending", "reentrant"])
++    }
++
++    func testDeinitDisposesAnOutstandingSearch() {
++        var picker: GifPickerMediaState<String>? = GifPickerMediaState()
++        weak var weakPicker = picker
++        var cancelled = 0
++        picker?.request("trending", { cancelled += 1 })
++        XCTAssertEqual(cancelled, 0)
++        picker = nil
++        XCTAssertNil(weakPicker)
++        XCTAssertEqual(cancelled, 1)
++    }
++}
