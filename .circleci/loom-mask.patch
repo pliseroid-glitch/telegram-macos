@@ -1,0 +1,129 @@
+diff --git a/Sources/LoomUI/Mac/GPUIWindowMirror.swift b/Sources/LoomUI/Mac/GPUIWindowMirror.swift
+index a61eed6..4fb258f 100644
+--- a/Sources/LoomUI/Mac/GPUIWindowMirror.swift
++++ b/Sources/LoomUI/Mac/GPUIWindowMirror.swift
+@@ -17,17 +17,18 @@ final class LoomGPUIPlainLayer: CALayer {
+ 
+ final class LoomGPUINativeMask {
+     private let layer = LoomGPUIPlainLayer()
+-    private var shown: [CGRect]?
++    private var state = GPUIOverlayMaskState()
+ 
+     func apply(_ natives: [CGRect], to root: CALayer, in edit: LoomGPUILayerEdit) {
+-        if layer.frame != root.bounds {
++        let bounds = root.bounds
++        let update = state.update(natives, frame: layer.frame, bounds: bounds)
++        if let position = update.position {
+             edit.open()
+-            layer.bounds = root.bounds
+-            layer.position = CGPoint(x: root.bounds.midX, y: root.bounds.midY)
++            layer.bounds = bounds
++            layer.position = position
+         }
+-        if shown != natives {
++        if update.rectanglesChanged {
+             edit.open()
+-            shown = natives
+             var holes = layer.sublayers ?? []
+             while holes.count > natives.count { holes.removeLast().removeFromSuperlayer() }
+             while holes.count < natives.count {
+diff --git a/Sources/LoomUI/Portable/GPUIOverlayMaskState.swift b/Sources/LoomUI/Portable/GPUIOverlayMaskState.swift
+new file mode 100644
+index 0000000..a63052b
+--- /dev/null
++++ b/Sources/LoomUI/Portable/GPUIOverlayMaskState.swift
+@@ -0,0 +1,11 @@
++import Foundation
++
++struct GPUIOverlayMaskState {
++    private var shown: [CGRect]?
++
++    mutating func update(_ rectangles: [CGRect], frame: CGRect, bounds: CGRect) -> (position: CGPoint?, rectanglesChanged: Bool) {
++        let changed = shown != rectangles
++        if changed { shown = rectangles }
++        return (frame == bounds ? nil : CGPoint(x: bounds.midX, y: bounds.midY), changed)
++    }
++}
+diff --git a/Tests/LoomUIPortableTests/GPUIOverlayMaskStateTests.swift b/Tests/LoomUIPortableTests/GPUIOverlayMaskStateTests.swift
+new file mode 100644
+index 0000000..50824d8
+--- /dev/null
++++ b/Tests/LoomUIPortableTests/GPUIOverlayMaskStateTests.swift
+@@ -0,0 +1,38 @@
++import XCTest
++@testable import LoomUI
++
++final class GPUIOverlayMaskStateTests: XCTestCase {
++    func testPlacementUsesTheActualMaskFrameAndFullBounds() {
++        var mask = GPUIOverlayMaskState()
++        let frame = CGRect(x: 0, y: 0, width: 21, height: 13)
++        let bounds = frame.offsetBy(dx: -6, dy: 8)
++        let first = mask.update([], frame: frame, bounds: bounds)
++        XCTAssertEqual(first.position, CGPoint(x: 4.5, y: 14.5))
++        XCTAssertTrue(first.rectanglesChanged)
++
++        let unchanged = mask.update([], frame: bounds, bounds: bounds)
++        XCTAssertNil(unchanged.position)
++        XCTAssertFalse(unchanged.rectanglesChanged)
++        let restored = mask.update([], frame: .zero, bounds: bounds)
++        XCTAssertEqual(restored.position, first.position)
++        XCTAssertFalse(restored.rectanglesChanged)
++    }
++
++    func testRectangleUpdatesPreserveOrderAndMultiplicity() {
++        var mask = GPUIOverlayMaskState()
++        let a = CGRect(x: 4, y: 6, width: 10, height: 8)
++        let b = a.offsetBy(dx: 2, dy: -3)
++        func changed(_ rectangles: [CGRect]) -> Bool {
++            let update = mask.update(rectangles, frame: .zero, bounds: .zero)
++            XCTAssertNil(update.position)
++            return update.rectanglesChanged
++        }
++        XCTAssertTrue(changed([a, b]))
++        XCTAssertFalse(changed([a, b]))
++        XCTAssertTrue(changed([b, a]))
++        XCTAssertTrue(changed([b, a, a]))
++        XCTAssertTrue(changed([b, b, a]))
++        XCTAssertTrue(changed([]))
++        XCTAssertFalse(changed([]))
++    }
++}
+diff --git a/Tests/LoomUITests/GPUIHostTests.swift b/Tests/LoomUITests/GPUIHostTests.swift
+index 462e133..fc61925 100644
+--- a/Tests/LoomUITests/GPUIHostTests.swift
++++ b/Tests/LoomUITests/GPUIHostTests.swift
+@@ -83,6 +83,34 @@ final class GPUIHostTests: XCTestCase {
+         }
+     }
+ 
++    func testOverlayMaskReusesLayersWhenReorderedResizedAndReattached() throws {
++        let root = CALayer(), mask = LoomGPUINativeMask(), edit = LoomGPUILayerEdit()
++        root.bounds = CGRect(x: -6, y: 8, width: 21, height: 13)
++        let a = CGRect(x: 0, y: 9, width: 3, height: 4), b = a.offsetBy(dx: 4, dy: 2)
++        func apply(_ rectangles: [CGRect]) { edit.scope { mask.apply(rectangles, to: root, in: edit) } }
++
++        apply([a, b])
++        let layer = try XCTUnwrap(root.mask), holes = try XCTUnwrap(layer.sublayers)
++        XCTAssertEqual(layer.bounds, root.bounds)
++        XCTAssertEqual(layer.position, CGPoint(x: 4.5, y: 14.5))
++        XCTAssertEqual(holes.map(\.frame), [a, b])
++        apply([b, a])
++        XCTAssertEqual(holes.map(\.frame), [b, a])
++        XCTAssertEqual(layer.sublayers?.map(ObjectIdentifier.init), holes.map(ObjectIdentifier.init))
++
++        root.mask = nil
++        root.bounds = CGRect(x: 3, y: -7, width: 50, height: 80)
++        apply([b, a])
++        XCTAssertTrue(root.mask === layer)
++        XCTAssertEqual(layer.bounds, root.bounds)
++        XCTAssertEqual(layer.position, CGPoint(x: 28, y: 33))
++        XCTAssertEqual(layer.sublayers?.map(ObjectIdentifier.init), holes.map(ObjectIdentifier.init))
++        apply([b])
++        XCTAssertEqual(layer.sublayers?.map(ObjectIdentifier.init), holes.prefix(1).map(ObjectIdentifier.init))
++        apply([])
++        XCTAssertTrue(layer.sublayers?.isEmpty ?? true)
++    }
++
+     func testAWindowGetsOneSurfaceBelowItsContentAndSkipsUnchangedFrames() throws {
+         let renderer = RecordingRenderer()
+         let before = (LoomGPUIRenderer.shared, LoomGPUIHost.enabled, LoomFrameClock.assumeVisible)

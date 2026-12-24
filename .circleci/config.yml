@@ -1,40 +1,76 @@
 version: 2.1
+commands:
+  prepare-loom:
+    steps:
+      - checkout
+      - run:
+          name: Fetch exact Loom baseline and check patch
+          command: |
+            set -eu
+            mkdir -p evidence
+            base=28d18034390483ab19c301a89cd6022f08c52fd1
+            patch="$PWD/.circleci/loom-mask.patch"
+            if command -v sha256sum >/dev/null 2>&1; then digest=$(sha256sum "$patch"); else digest=$(shasum -a 256 "$patch"); fi
+            test "${digest%% *}" = af9c560916abe69b8cd7261130c36b0294db9adc0724f98587353f98b490b9fb
+            git init -q loom-source
+            git -C loom-source fetch --no-tags --depth=1 https://github.com/TelegramMessenger/Loom.git "$base"
+            git -C loom-source checkout -q --detach FETCH_HEAD
+            test "$(git -C loom-source rev-parse HEAD)" = "$base"
+            git -C loom-source apply --check "$patch"
+            uname -a
+            swift --version
 jobs:
-  archive-release-ab:
+  portable-mask:
     docker:
       - image: swift:6.2.3-noble
     resource_class: large
     steps:
-      - checkout
+      - prepare-loom
       - run:
-          name: Compare original and candidate Loom ZIP extraction in Release
-          no_output_timeout: 18m
+          name: Run Loom portable mask XCTest on Linux
+          no_output_timeout: 30m
           command: |
             set -euo pipefail
-            if ! command -v python3 >/dev/null || ! test -r /usr/include/zlib.h; then
-              root=""; if [ "$(id -u)" -ne 0 ]; then root=sudo; fi
-              $root apt-get update
-              $root apt-get install -y --no-install-recommends python3 zlib1g-dev
-            fi
-            printf '%s  %s\n' dc951dd139c6667f87c4a6e0319227716099c0a85b9804c55327837c8db80cfd .circleci/archive-probe.tar.gz | sha256sum -c
-            mkdir -p probe evidence
-            tar -xzf .circleci/archive-probe.tar.gz -C probe
-            base=1b5061a5591fcb57902d60187951ad8cc74e08b1
-            git init -q loom-source
-            git -C loom-source remote add origin https://github.com/TelegramMessenger/Loom.git
-            git -C loom-source fetch --no-tags --depth=1 origin "$base"
-            rc=0
-            python3 -B probe/repro.py loom-source "$base" result --archive-tests 2>&1 | tee evidence/run.log || rc=$?
-            for f in environment.json samples.csv summary.json package-tests-A.log package-tests-B.log; do
-              if [ -f "result/$f" ]; then cp "result/$f" evidence/; fi
-            done
-            exit "$rc"
+            if ! dpkg -s zlib1g-dev >/dev/null 2>&1; then apt-get update && apt-get install -y --no-install-recommends zlib1g-dev; fi
+            git -C loom-source apply "$PWD/.circleci/loom-mask.patch"
+            git -C loom-source diff --check
+            swift test --package-path loom-source --jobs 4 --filter GPUIOverlayMaskStateTests 2>&1 | tee evidence/linux.log
+            grep -q 'Executed 2 tests, with 0 failures' evidence/linux.log
+      - store_artifacts:
+          path: evidence
+  native-mask:
+    macos:
+      xcode: '27.1'
+    resource_class: m4pro.medium
+    steps:
+      - prepare-loom
+      - run:
+          name: Compare original and candidate with real macOS CALayer
+          no_output_timeout: 30m
+          command: |
+            set -euo pipefail
+            xcodebuild -version
+            sw_vers
+            patch="$PWD/.circleci/loom-mask.patch"
+            filter='GPUIHostTests/testOverlayMaskReusesLayersWhenReorderedResizedAndReattached'
+            flags=(-Xswiftc -Xfrontend -Xswiftc -disable-round-trip-debug-types)
+            git -C loom-source apply --include='Tests/LoomUITests/GPUIHostTests.swift' "$patch"
+            swift test --package-path loom-source --jobs 6 "${flags[@]}" --filter "$filter" 2>&1 | tee evidence/mac-base.log
+            grep -q 'Executed 1 test, with 0 failures' evidence/mac-base.log
+            git -C loom-source apply --exclude='Tests/LoomUITests/GPUIHostTests.swift' "$patch"
+            git -C loom-source diff --check
+            swift test --package-path loom-source --jobs 6 "${flags[@]}" --filter "$filter" 2>&1 | tee evidence/mac-head.log
+            grep -q 'Executed 1 test, with 0 failures' evidence/mac-head.log
       - store_artifacts:
           path: evidence
 workflows:
-  archive-compare:
+  verify-mask:
     jobs:
-      - archive-release-ab:
+      - portable-mask:
           filters:
             branches:
-              only: ci-loom-archive-ab-3216
+              only: ci-loom-mask-1283
+      - native-mask:
+          filters:
+            branches:
+              only: ci-loom-mask-1283
