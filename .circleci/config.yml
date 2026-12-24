@@ -22,8 +22,15 @@ jobs:
             swift --version
             swift package --package-path "$d/packages/EntertainmentUI" describe > /tmp/gif-before.txt
             ! grep -Fx '    Name: GifPickerState' /tmp/gif-before.txt
+            count_sources() {
+              find "$d/packages/EntertainmentUI" -type f -name '*.swift' ! -path '*/Tests/*' -print0 | xargs -0 cat | wc -l
+            }
+            before=$(count_sources)
             git -C "$d" apply --check "$p"
             git -C "$d" apply "$p"
+            after=$(count_sources)
+            printf 'EntertainmentUI Swift sources (including manifest): before=%s after=%s\n' "$before" "$after"
+            test "$after" -le "$before"
             git -C "$d" --no-pager diff --check
             swift package --package-path "$d/packages/EntertainmentUI" describe > /tmp/gif-after.txt
             grep -Fx '    Name: GifPickerState' /tmp/gif-after.txt
@@ -35,4 +42,4 @@ workflows:
       - gif-picker-rules:
           filters:
             branches:
-              only: ci-2846-gif-picker-state
+              only: ci-2846-gif-picker-state-v2
