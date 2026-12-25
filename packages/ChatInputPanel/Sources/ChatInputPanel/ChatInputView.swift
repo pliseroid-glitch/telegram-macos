@@ -1148,11 +1148,11 @@ public final class ChatInputView {
                 return current
             }
         }
-        if let contents = interaction.mode.customChatContents, interaction.presentation.interfaceState.editState == nil, !ChatInputView.pasteboardHasMedia(pasteboard), let string = pasteboard.string(forType: .string), let token = contents.pasteToken(for: string) {
+        let result = ChatInputPanelHooks.shared.processPasteboard(pasteboard, interaction, window)
+        if result, let contents = interaction.mode.customChatContents, interaction.presentation.interfaceState.editState == nil, !ChatInputView.pasteboardHasMedia(pasteboard), let string = pasteboard.string(forType: .string), let token = contents.pasteToken(for: string) {
             textView.typeText(token)
             return true
         }
-        let result = ChatInputPanelHooks.shared.processPasteboard(pasteboard, interaction, window)
         if result {
             if document.textLock != nil {
                 document.pasteIntoDisallow()
