@@ -58,7 +58,6 @@ public struct LoomAppDataAccountHooks {
     public package(set) var openURL: (String, LoomCall) -> Void = { Self.unset("openURL", $1) }, share: (String, LoomCall) -> Void = { Self.unset("share", $1) }
     public var textEntities: (String, Value) -> [MessageTextEntity] = { _, _ in [] }
     public var entityRecords: ([MessageTextEntity], [MediaId: Media]) -> Value = { _, _ in .list([]) }
-    func dialogs(_ call: LoomCall) -> LoomDialogWindow? { hostObject("dialogs", call) as? LoomDialogWindow }
     public var walletBalance: Signal<Int64?, NoError> = .single(nil)
     public typealias Discovery = (recent: () -> [PeerId], avatars: ([(Account, Peer, Bool)], LoomCall) -> Void, icon: (String, Int32, Bool) -> TelegramMediaFile)
     public var discovery: Discovery?
@@ -145,11 +144,7 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
     public static let filters: [String: ProfileGiftsContext.Filters] = ["unlimited": .unlimited, "limitedNonUpgradable": .limitedNonUpgradable,
         "limitedUpgradable": .limitedUpgradable, "unique": .unique, "displayed": .displayed, "hidden": .hidden]
     public func startScoped(_ requestRead: LoomReadRequest, for call: LoomCall, _ emit: @escaping (LoomAppDataUpdate) -> Void) -> () -> Void {
-        let read = requestRead.operation
         if let stop = hooks.features?.observe(requestRead, call, self, emit) ?? hooks.page(call)?.observe(requestRead, call, self, emit) { return stop }
-        if read == .dialogRows {
-            return hooks.dialogs(call)?.observe { emit(LoomAppDataUpdate($0)) } ?? {}
-        }
         return start(requestRead, emit)
     }
     private let statisticsAds = DisposableDict<PeerId>()
@@ -1154,24 +1149,6 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
             _ = updateAdditionalSettingsInteractively(accountManager: accountManager, { $0.with(\.useTouchId, inputOn) }).start()
         case .togglePackOrder:
             _ = engine.updateStickerPreferences { $0.with(\.dynamicPackOrder, !$0.dynamicPackOrder) }.startStandalone()
-        case .pageDialogs(let inputDirection): hooks.dialogs(call)?.page(inputDirection == "top")
-        case .movePinned(let from, let to):
-            guard let window = hooks.dialogs(call), let move = window.move(from, to) else { return }
-            switch move {
-            case let .topics(peer, threads):
-                window.cancel = setPinnedTopics(PeerId(peer), threads).start().dispose
-            case let .chat(folder, archived, peer, anchor, after):
-                let location: TogglePeerChatPinnedLocation = folder.map { .filter($0) } ?? .group(archived ? Namespaces.PeerGroup.archive : .root)
-                let item = PinnedItemId.peer(PeerId(peer))
-                let reference = anchor.map { PinnedItemId.peer(PeerId($0)) }
-                window.cancel = (engine.peers.getPinnedItemIds(location: location) |> mapToSignal { [engine] ids -> Signal<Bool, NoError> in
-                    guard ids.contains(item) else { return .single(false) }
-                    var order = ids.filter { $0 != item }
-                    let index = reference.flatMap { order.firstIndex(of: $0) }.map { $0 + (after ? 1 : 0) }
-                    order.insert(item, at: index ?? (after ? order.count : 0))
-                    return engine.peers.reorderPinnedItemIds(location: location, itemIds: order)
-                }).start().dispose
-            }
         case .clearRecentStickers: _ = engine.stickers.clearRecentlyUsedStickers().startStandalone()
         case .clearReactions: _ = engine.stickers.clearRecentlyUsedReactions().startStandalone()
         case .setQuickReaction(let inputReaction): if let reaction = Self.reaction(Value.record(inputReaction)) { _ = engine.stickers.updateQuickReaction(reaction: reaction).startStandalone() }
@@ -1195,9 +1172,6 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
             return
         }
         switch requestWrite.fields {
-        case let .reviewSession(id, accept):
-            guard let id = Int64(id), let sessions = hooks.context?.activeSessionsContext else { return call.fail("error") }
-            complete(call, engine.loomReviewLogin(id, accept: accept, in: sessions), error: { $0 == .freshReset ? "freshReset" : "error" })
         case .prepareFeeException(let inputScope, let inputId):
             guard let origin = call.origin, let scope = peerId(inputScope), let peer = peerId(inputId) else { return call.fail("invalid") }
             let pending = FeeException(scope, peer)

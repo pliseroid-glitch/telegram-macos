@@ -15,7 +15,7 @@ import TelegramMedia
 import LoomCore
 import LoomTelegramAPI
 import LoomTelegram
-import LoomUI
+import LoomUI; import TelegramEngineBackend
 
 public struct ChatListDropTarget {
     public enum Item { case peer(Peer), message(Message, chat: Peer) }
@@ -270,7 +270,7 @@ final class ChatListLoomBody {
                 return LoomAnimatedEmoji.make(fileId, size: size, tint: tint, context: context, animated: !isStill)
             }
         }
-        let dialogs = screen.hostObject("dialogs") { LoomDialogWindow() }
+        let dialogs = LoomDialogWindow(); _ = screen.hostObject("page") { ChatListPage(dialogs: dialogs) }
         dialogs.observe = { [weak self] update in
             guard let self else { return {} }
             self.update = update
@@ -1211,5 +1211,41 @@ extension ChatListLoomBody: StoryRevealBody {
     func revealScroll(to y: CGFloat) {
         guard let loomView = screen.loomView, let list = loomView.scrollElement(id: Self.rowScope) else { return }
         loomView.scroll(list, toOffset: y, animated: false)
+    }
+}
+
+private final class ChatListPage: LoomPageBackend {
+    private let dialogs: LoomDialogWindow; init(dialogs: LoomDialogWindow) { self.dialogs = dialogs }
+    func observe(_ read: LoomReadRequest, _: LoomCall, _: LoomAppDataAccountBackend, _ emit: @escaping (LoomAppDataUpdate) -> Void) -> (() -> Void)? { read.operation == .dialogRows ? dialogs.observe { emit(LoomAppDataUpdate($0)) } : nil }
+    func perform(_ action: LoomActionRequest, _: LoomCall, _ backend: LoomAppDataAccountBackend) -> Bool {
+        switch action.fields {
+        case let .pageDialogs(direction): dialogs.page(direction == "top")
+        case let .movePinned(from, to):
+            guard let move = dialogs.move(from, to) else { return true }
+            let peers = backend.engine.peers
+            switch move {
+            case let .topics(peer, threads): dialogs.cancel = peers.setForumChannelPinnedTopics(id: PeerId(peer), threadIds: threads).start().dispose
+            case let .chat(folder, archived, peer, anchor, after):
+                let location: TogglePeerChatPinnedLocation = folder.map { .filter($0) } ?? .group(archived ? Namespaces.PeerGroup.archive : .root), item = PinnedItemId.peer(PeerId(peer)), reference = anchor.map { PinnedItemId.peer(PeerId($0)) }
+                dialogs.cancel = (peers.getPinnedItemIds(location: location) |> mapToSignal { ids -> Signal<Bool, NoError> in
+                    guard ids.contains(item) else { return .single(false) }
+                    var order = ids.filter { $0 != item }; order.insert(item, at: reference.flatMap { order.firstIndex(of: $0) }.map { $0 + (after ? 1 : 0) } ?? (after ? order.count : 0))
+                    return peers.reorderPinnedItemIds(location: location, itemIds: order)
+                }).start().dispose
+            }
+        default: return false
+        }; return true
+    }
+    func write(_ write: LoomWriteRequest, _ call: LoomCall, _ backend: LoomAppDataAccountBackend) -> Bool {
+        guard case let .reviewSession(raw, accept) = write.fields else { return false }
+        guard let id = Int64(raw), let sessions = backend.hooks.context?.activeSessionsContext else { call.fail("error"); return true }
+        let engine = backend.engine, request = newSessionReviews(postbox: engine.account.postbox) |> take(1) |> castError(TerminateSessionError.self) |> mapToSignal { reviews -> Signal<Never, TerminateSessionError> in
+            guard reviews.first?.id == id else { return .fail(.generic) }
+            return accept ? engine.privacy.confirmNewSessionReview(id: id) |> castError(TerminateSessionError.self) : sessions.remove(hash: id) |> `catch` { error -> Signal<Never, TerminateSessionError> in
+                if error == .generic { sessions.loadMore() }
+                return sessions.state |> filter { !$0.isLoadingMore } |> take(1) |> castError(TerminateSessionError.self) |> mapToSignal { error == .freshReset || $0.sessions.contains { $0.hash == id } ? .fail(error) : .complete() }
+            } |> then(removeNewSessionReviews(postbox: engine.account.postbox, ids: [id]) |> castError(TerminateSessionError.self))
+        }
+        backend.complete(call, request, error: { $0 == .freshReset ? "freshReset" : "error" }); return true
     }
 }
