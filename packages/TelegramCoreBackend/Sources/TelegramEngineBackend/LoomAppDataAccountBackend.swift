@@ -489,14 +489,6 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
             let record = read == .forum ? LoomAppDataRecords.forum : LoomAppDataRecords.permissions
             return engine.data.subscribe(EngineItem.Peer.Peer(id: id)) |> map { LoomAppDataUpdate(record($0)) } |> distinctUntilChanged(isEqual: { $0.value == $1.value })
         }
-        case .contactLink(let inputEnabled, _): return updates(inputEnabled ? engine.loomContactLinks() : .single(.null))
-        case .nonContactFee(let inputEnabled):
-            guard inputEnabled else { return .single(LoomAppDataUpdate(.null)) }
-            _ = engine.privacy.updateGlobalPrivacySettings().startStandalone()
-            return updates(engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.GlobalPrivacy()) |> map { settings in
-                if case let .paidMessages(amount) = settings.nonContactChatsPrivacy, amount.value > 0 { return .int(Int(amount.value)) }
-                return .int(0)
-            })
         case .timeDifference: return .single(LoomAppDataUpdate(.int(Int(hooks.context?.timeDifference ?? 0))))
         case .top(let inputLimit):
             guard let limit = inputLimit else { return nil }
@@ -1300,13 +1292,6 @@ public final class LoomAppDataAccountBackend: LoomAppDataBackend {
             let account = engine.account.id
             complete(call, engine.auth.deleteAccount(reason: "GDPR", password: nil) |> afterCompleted {
                 _ = logoutFromAccount(id: account, accountManager: accountManager, alreadyLoggedOutRemotely: true).start()
-            })
-        case .exportMessageLink(let inputTemporary, let inputRevoke):
-            let network = engine.account.network
-            complete(call, engine.peers.exportNoPaidMessagesToken(revoke: inputRevoke, temporary: inputTemporary), value: { token in
-                guard let token else { return .null }
-                return ["url": .string(token.url), "token": .string(token.token), "expires": token.expires.map { .int(Int($0)) } ?? .null,
-                        "remaining": token.expires.map { .int(max(1, Int($0) - Int(network.getApproximateRemoteTimestamp()))) } ?? .null]
             })
         case .removeStickerPack(let inputKind, let inputId, let inputArchive):
             guard let namespace = stickerPackNamespaces[inputKind], let id = Int64(inputId) else { return call.fail("invalid") }

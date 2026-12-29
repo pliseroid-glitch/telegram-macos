@@ -437,9 +437,49 @@ public enum QrCard {
                     subscription.dispose()
                     if self?.shareInventory === inventory { self?.shareInventory = nil }
                 }
+            case let .contactLink(enabled, _):
+                guard enabled else { emit(LoomAppDataUpdate(.null)); return {} }
+                let task = MetaDisposable()
+                var attempt = 0
+                var hasValue = false
+                func request() {
+                    let current = MetaDisposable()
+                    task.set(current)
+                    current.set((engine.peers.exportContactToken() |> deliverOnMainQueue).start(next: { token in
+                        let now = Int(engine.account.network.getApproximateRemoteTimestamp())
+                        let expires = Int(token?.expires ?? 0)
+                        if let token, expires > now || !hasValue {
+                            emit(LoomAppDataUpdate(["url": .string(token.url), "expires": .int(expires)]))
+                            hasValue = true
+                        }
+                        let interval = LoomContactLink.delay(expires: expires, now: now, attempt: attempt)
+                        attempt = expires > now ? 0 : min(4, attempt + 1)
+                        task.set((Signal<Void, NoError>.single(()) |> delay(interval, queue: .mainQueue())).start(next: request))
+                    }))
+                }
+                request()
+                return task.dispose
+            case let .nonContactFee(enabled):
+                guard enabled else { emit(LoomAppDataUpdate(.null)); return {} }
+                _ = engine.privacy.updateGlobalPrivacySettings().startStandalone()
+                return (engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.GlobalPrivacy()) |> deliverOnMainQueue).start(next: { settings in
+                    if case let .paidMessages(amount) = settings.nonContactChatsPrivacy, amount.value > 0 { emit(LoomAppDataUpdate(.int(Int(amount.value)))) }
+                    else { emit(LoomAppDataUpdate(.int(0))) }
+                }).dispose
             default:
                 return nil
             }
+        }
+
+        public func write(_ write: LoomWriteRequest, _ call: LoomCall, _ backend: LoomAppDataAccountBackend) -> Bool {
+            guard case let .exportMessageLink(temporary, revoke) = write.fields else { return false }
+            let network = context.engine.account.network
+            backend.complete(call, context.engine.peers.exportNoPaidMessagesToken(revoke: revoke, temporary: temporary), value: { token in
+                guard let token else { return .null }
+                return ["url": .string(token.url), "token": .string(token.token), "expires": token.expires.map { .int(Int($0)) } ?? .null,
+                        "remaining": token.expires.map { .int(max(1, Int($0) - Int(network.getApproximateRemoteTimestamp()))) } ?? .null]
+            })
+            return true
         }
 
         public func perform(_ action: LoomActionRequest, _ call: LoomCall, _ backend: LoomAppDataAccountBackend) -> Bool {
